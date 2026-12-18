@@ -4,6 +4,7 @@ import { openTestDbs } from "../test/helpers";
 import { CRM_CALL_NOTE_SETTING } from "./crm-call-note";
 import { WHATSAPP_CONNECTOR_KEY } from "./caller-message";
 import { enqueueTask } from "./queue";
+import { FOUNDING_ORGANIZATION_KEY } from "./installation";
 import { decryptSecret } from "./secrets";
 import { createServiceOrganization, reactivateServiceOrganization, requestServiceOrganizationDeletion, suspendServiceOrganization } from "./service-organizations";
 import { withOrg } from "./with-org";
@@ -78,6 +79,10 @@ describe("empresa criada pelo serviço", () => {
     await expect(createServiceOrganization(app, { name: "  ", crmUrl: "http://app:3000", crmToken: "t" }, key, now)).rejects.toThrow("invalid_name");
     await expect(createServiceOrganization(app, { name: "X", crmUrl: "ftp://app", crmToken: "t" }, key, now)).rejects.toThrow("invalid_crm_url");
     await expect(createServiceOrganization(app, { name: "X", crmUrl: "http://app:3000", crmToken: "" }, key, now)).rejects.toThrow("invalid_crm_token");
+    await expect(createServiceOrganization(app, { name: "X", crmUrl: "http://app:3000", crmToken: "   " }, key, now)).rejects.toThrow("invalid_crm_token");
+    const { organizationId } = await create("Token com espaços", "dsk_a");
+    await expect(reactivateServiceOrganization(app, organizationId, now, { crmToken: " \t ", secretKey: key })).rejects.toThrow("invalid_crm_token");
+    expect(decryptSecret((await connectorOf(organizationId)).token, key)).toBe("dsk_a");
   });
 
   it("suspende a única empresa ativa, cancela as tarefas canceláveis, e reativa com o token novo do CRM", async () => {
@@ -100,12 +105,15 @@ describe("empresa criada pelo serviço", () => {
     expect(await reactivateServiceOrganization(app, organizationId, now, { crmToken: "dsk_outro", secretKey: key })).toBe("active");
     expect(decryptSecret((await connectorOf(organizationId)).token, key)).toBe("dsk_outro");
 
-    const kinds = (await installationEvents(organizationId)).map((event) => [event.kind, event.actor_account_id, event.payload.actor]);
+    const kinds = (await installationEvents(organizationId)).map((event) => [event.kind, event.actor_account_id, event.payload.actor, event.payload.token_updated, event.payload.was_active]);
     expect(kinds).toEqual([
-      ["organization_created", null, "service"],
-      ["organization_suspended", null, "service"],
-      ["organization_reactivated", null, "service"],
+      ["organization_created", null, "service", undefined, undefined],
+      ["organization_suspended", null, "service", undefined, undefined],
+      ["organization_reactivated", null, "service", true, undefined],
+      // A troca do token com a empresa já ativa também fica na auditoria.
+      ["organization_reactivated", null, "service", true, true],
     ]);
+    expect((await orgEvents(organizationId)).filter((event) => event.kind === "organization_reactivated").map((event) => event.payload.token_updated)).toEqual([true, true]);
     expect(JSON.stringify(await installationEvents(organizationId))).not.toContain("dsk_");
     expect(JSON.stringify(await orgEvents(organizationId))).not.toContain("dsk_");
   });
@@ -133,6 +141,28 @@ describe("empresa criada pelo serviço", () => {
     expect((await installationEvents(organizationId)).filter((event) => event.kind === "organization_deletion_started")).toEqual([
       { kind: "organization_deletion_started", actor_account_id: null, payload: { name: "Apagar", reason: "Empresa excluída no Atendimento Único", actor: "service" } },
     ]);
+  });
+
+  it("a fundadora fica fora do alcance do serviço: not_found nas três, e nada muda", async () => {
+    const { organizationId } = await create("Fundadora de teste", "dsk_fundadora");
+    // Faz desta a fundadora só durante o teste, e devolve a de antes.
+    const previous = (await owner.pool.query<{ value: unknown }>("select value from installation_settings where key = $1", [FOUNDING_ORGANIZATION_KEY])).rows[0];
+    await owner.pool.query("insert into installation_settings (key, value) values ($1, to_jsonb($2::text)) on conflict (key) do update set value = excluded.value", [FOUNDING_ORGANIZATION_KEY, organizationId]);
+    try {
+      expect(await suspendServiceOrganization(app, organizationId, now)).toBe("not_found");
+      expect((await orgRow(organizationId))?.suspended_at).toBeNull();
+      // Suspensa à mão, para a exclusão não parar na recusa de empresa ativa.
+      await owner.pool.query("update organizations set suspended_at = $2 where id = $1", [organizationId, now]);
+      expect(await requestServiceOrganizationDeletion(app, organizationId, now)).toBe("not_found");
+      expect((await orgRow(organizationId))?.deleting_at).toBeNull();
+      expect(await reactivateServiceOrganization(app, organizationId, now, { crmToken: "dsk_outro", secretKey: key })).toBe("not_found");
+      expect((await orgRow(organizationId))?.suspended_at).toEqual(now);
+      expect(decryptSecret((await connectorOf(organizationId)).token, key)).toBe("dsk_fundadora");
+      expect((await installationEvents(organizationId)).map((event) => event.kind)).toEqual(["organization_created"]);
+    } finally {
+      if (previous) await owner.pool.query("update installation_settings set value = $2 where key = $1", [FOUNDING_ORGANIZATION_KEY, JSON.stringify(previous.value)]);
+      else await owner.pool.query("delete from installation_settings where key = $1", [FOUNDING_ORGANIZATION_KEY]);
+    }
   });
 
   it("id desconhecido devolve not_found", async () => {

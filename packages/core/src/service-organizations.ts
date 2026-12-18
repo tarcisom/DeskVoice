@@ -1,12 +1,12 @@
 import { WHATSAPP_CONNECTOR_KEY } from "./caller-message";
 import { CRM_CALL_NOTE_SETTING } from "./crm-call-note";
 import { recordOrgEvent } from "./events";
-import { ORGANIZATION_STATE_LOCK_SQL, recordInstallationEvent } from "./installation";
+import { FOUNDING_ORGANIZATION_KEY, ORGANIZATION_STATE_LOCK_SQL, recordInstallationEvent } from "./installation";
 import { insertNewOrganization, recordOrgEventFor } from "./organizations";
 import { wakeTaskRunner } from "./queue";
 import { encryptSecret } from "./secrets";
 import { cancelQueuedOnSuspension } from "./suspension";
-import type { Db } from "./types";
+import type { Db, OrgQuery } from "./types";
 import { withOrg, withSystem } from "./with-org";
 
 /**
@@ -23,6 +23,10 @@ import { withOrg, withSystem } from "./with-org";
  *   continua exigindo a organização suspensa;
  * - criar não mexe na lista de quem administra a instalação.
  *
+ * A organização FUNDADORA (`installation.founding_organization_id`) fica fora do alcance do serviço:
+ * suspender, reativar e excluir respondem `not_found` para ela. Excluí-la levaria quem administra a
+ * instalação (a lista implícita sai da fundadora) e `executeOrganizationDeletion` apagaria as contas.
+ *
  * Quem confere que o pedido veio mesmo do serviço é a rota que chama.
  */
 
@@ -37,6 +41,13 @@ export interface ServiceOrganizationInput {
   /** O token do CRM, em claro. Gravado só cifrado. */
   crmToken: string;
 }
+
+/** A organização é a fundadora da instalação? `q` tem de ser de `withSystem`. */
+async function isFounding(q: OrgQuery, organizationId: string): Promise<boolean> {
+  return (await q.one("select 1 from installation_settings where key = $1 and value #>> '{}' = $2", [FOUNDING_ORGANIZATION_KEY, organizationId])) !== null;
+}
+
+const foundingOrganization = (db: Db, organizationId: string): Promise<boolean> => withSystem(db, (q) => isFounding(q, organizationId));
 
 function checkCrmUrl(value: string): string {
   let url: URL;
@@ -58,14 +69,15 @@ function checkCrmUrl(value: string): string {
 export function createServiceOrganization(db: Db, input: ServiceOrganizationInput, secretKey: Buffer, now: Date): Promise<{ organizationId: string }> {
   const name = input.name.trim();
   if (name === "") return Promise.reject(new Error("invalid_name"));
-  if (input.crmToken === "") return Promise.reject(new Error("invalid_crm_token"));
+  const crmToken = input.crmToken.trim();
+  if (crmToken === "") return Promise.reject(new Error("invalid_crm_token"));
   let crmUrl: string;
   try {
     crmUrl = checkCrmUrl(input.crmUrl);
   } catch (error) {
     return Promise.reject(error instanceof Error ? error : new Error(String(error)));
   }
-  const connector = { type: "deskcomm", url: crmUrl, crmUrl, token: encryptSecret(input.crmToken, secretKey) };
+  const connector = { type: "deskcomm", url: crmUrl, crmUrl, token: encryptSecret(crmToken, secretKey) };
   return withSystem(db, async (q) => {
     const organizationId = await insertNewOrganization(q, name, now);
     await q.exec("insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, true, $5), ($1, $4, 'true'::jsonb, false, $5)", [
@@ -86,7 +98,8 @@ export function createServiceOrganization(db: Db, input: ServiceOrganizationInpu
  * `queued` canceláveis, as duas auditorias), mas sem conta-ator e sem recusar a última ativa. O motivo
  * gravado é `SERVICE_SUSPENSION_REASON`.
  */
-export function suspendServiceOrganization(db: Db, organizationId: string, now: Date): Promise<"suspended" | "already_suspended" | "not_found"> {
+export async function suspendServiceOrganization(db: Db, organizationId: string, now: Date): Promise<"suspended" | "already_suspended" | "not_found"> {
+  if (await foundingOrganization(db, organizationId)) return "not_found";
   return withOrg(db, organizationId, async (q) => {
     await q.exec(ORGANIZATION_STATE_LOCK_SQL);
     // `no key update`: o evento da instalação (outra conexão, logo abaixo) pede `key share` nesta linha.
@@ -105,7 +118,8 @@ export function suspendServiceOrganization(db: Db, organizationId: string, now: 
 /**
  * Reativa a organização e troca o token do conector `deskcomm` pelo novo (o serviço revoga o token ao
  * desligar e manda outro ao religar), numa transação só, por `withOrg` dela. A organização já ativa
- * só tem o token trocado. A que tem lápide devolve `deleting` e nada muda.
+ * só tem o token trocado (e `organization_reactivated` com `was_active: true`). A que tem lápide
+ * devolve `deleting` e nada muda; a fundadora devolve `not_found`.
  *
  * Se a organização não tem mais o conector `deskcomm` (o operador o trocou no painel), o token não é
  * gravado em lugar nenhum: a reativação segue, e o payload da auditoria diz `token_updated: false`.
@@ -116,8 +130,13 @@ export function reactivateServiceOrganization(
   now: Date,
   crm: { crmToken: string; secretKey: Buffer },
 ): Promise<"active" | "deleting" | "not_found"> {
-  if (crm.crmToken === "") return Promise.reject(new Error("invalid_crm_token"));
-  const token = encryptSecret(crm.crmToken, crm.secretKey);
+  const crmToken = crm.crmToken.trim();
+  if (crmToken === "") return Promise.reject(new Error("invalid_crm_token"));
+  const token = encryptSecret(crmToken, crm.secretKey);
+  return foundingOrganization(db, organizationId).then((founding) => (founding ? ("not_found" as const) : reactivate(db, organizationId, now, token)));
+}
+
+function reactivate(db: Db, organizationId: string, now: Date, token: string): Promise<"active" | "deleting" | "not_found"> {
   return withOrg(db, organizationId, async (q) => {
     const current = await q.one<{ suspended: boolean; deleting: boolean }>(
       "select suspended_at is not null as suspended, deleting_at is not null as deleting from organizations where id = $1 for no key update",
@@ -131,7 +150,13 @@ export function reactivateServiceOrganization(
         token,
         now,
       ])) === 1;
-    if (!current.suspended) return "active" as const;
+    if (!current.suspended) {
+      // Já ativa: só o token mudou. Fica na auditoria (sem o token), com `was_active`.
+      const payload = { canceled_tasks: 0, token_updated: tokenUpdated, was_active: true, actor: SERVICE };
+      await recordOrgEvent(q, "organization_reactivated", payload, now);
+      await withSystem(db, (system) => recordInstallationEvent(system, now, "organization_reactivated", { actorAccountId: null, organizationId, payload }));
+      return "active" as const;
+    }
     // Cancela antes de reativar, como `reactivateOrganization`: o que entrou durante a suspensão não roda.
     const canceledTasks = await cancelQueuedOnSuspension(q);
     await q.exec("update organizations set suspended_at = null, suspended_reason = null where id = $1", [organizationId]);
@@ -158,7 +183,7 @@ export function requestServiceOrganizationDeletion(db: Db, organizationId: strin
       "select name, suspended_at is not null as suspended, deleting_at is not null as deleting from organizations where id = $1 for update",
       [organizationId],
     );
-    if (!current) return "not_found" as const;
+    if (!current || (await isFounding(q, organizationId))) return "not_found" as const;
     if (current.deleting) return "deleting" as const;
     if (!current.suspended) throw new Error("organization_not_suspended");
     if (await q.one("select 1 from update_requests where organization_id = $1 and status in ('requested', 'running') limit 1", [organizationId])) {
