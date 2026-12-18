@@ -137,17 +137,76 @@ describe("passe de login", () => {
     expect((await owner.pool.query("select 1 from accounts where email = $1", [d])).rowCount).toBe(1);
   });
 
-  it("a conta que já existe (com senha) ganha o vínculo na empresa e a senha não muda", async () => {
+  it("o vínculo de dono continua dono", async () => {
+    const organizationId = await create();
+    const o = email("o");
+    const a = await consumeSsoTicket(app, (await issueSsoTicket(app, { organizationId, email: o, name: "O", role: "admin" }, now)).ticket, now);
+    if (!("userId" in a)) throw new Error("expected a user");
+    await owner.pool.query("update users set role = 'owner' where id = $1", [a.userId]);
+    const b = await consumeSsoTicket(app, (await issueSsoTicket(app, { organizationId, email: o, name: "Otto", role: "operator" }, now)).ticket, now);
+    expect(b).toEqual({ userId: a.userId, organizationId });
+    expect(await membership(a.userId)).toMatchObject({ role: "owner", name: "Otto" });
+  });
+
+  it("a conta só do serviço, com vínculo em outra empresa do serviço, é reaproveitada", async () => {
     const first = await create();
     const second = await create();
     const e = email("e");
     const a = await consumeSsoTicket(app, (await issueSsoTicket(app, { organizationId: first, email: e, name: "E", role: "admin" }, now)).ticket, now);
     if (!("userId" in a)) throw new Error("expected a user");
-    await owner.pool.query("update accounts set password_hash = 'scrypt:mantida' where email = $1", [e]);
     const b = await consumeSsoTicket(app, (await issueSsoTicket(app, { organizationId: second, email: e, name: "E", role: "operator" }, now)).ticket, now);
     if (!("userId" in b)) throw new Error("expected a user");
     expect(b.organizationId).toBe(second);
     expect(b.userId).not.toBe(a.userId);
-    expect((await membership(b.userId))?.password_hash).toBe("scrypt:mantida");
+    expect((await membership(b.userId))?.password_hash).toBe((await membership(a.userId))?.password_hash);
+  });
+
+  const refused = async (organizationId: string, who: string) => {
+    const { ticket } = await issueSsoTicket(app, { organizationId, email: who, name: "R", role: "admin" }, now);
+    expect(await consumeSsoTicket(app, ticket, now)).toEqual({ error: "account_unavailable" });
+    // O passe queimou mesmo recusado.
+    expect((await ticketRow(ticket))?.consumed_at).toEqual(now);
+    expect(await consumeSsoTicket(app, ticket, now)).toEqual({ error: "used" });
+    expect((await owner.pool.query("select 1 from users u join accounts a on a.id = u.account_id where u.organization_id = $1 and a.email = $2 and u.kind = 'member'", [organizationId, who])).rowCount).toBe(0);
+  };
+
+  it("a conta com senha não é reaproveitada: account_unavailable, e a senha não muda", async () => {
+    const organizationId = await create();
+    const e = email("senha");
+    await owner.pool.query("insert into accounts (email, password_hash) values ($1, 'scrypt:mantida')", [e]);
+    await refused(organizationId, e);
+    expect((await owner.pool.query<{ password_hash: string }>("select password_hash from accounts where email = $1", [e])).rows[0]?.password_hash).toBe("scrypt:mantida");
+  });
+
+  it("a conta de quem administra a instalação não é reaproveitada, mesmo com hash sso", async () => {
+    const organizationId = await create();
+    const e = email("admin");
+    await owner.pool.query("insert into accounts (email, password_hash, installation_admin_at) values ($1, 'sso:abc', $2)", [e, now]);
+    await refused(organizationId, e);
+  });
+
+  it("a conta com vínculo na fundadora não é reaproveitada", async () => {
+    const founding = await create();
+    const organizationId = await create();
+    const e = email("fundadora");
+    const a = await consumeSsoTicket(app, (await issueSsoTicket(app, { organizationId: founding, email: e, name: "F", role: "admin" }, now)).ticket, now);
+    if (!("userId" in a)) throw new Error("expected a user");
+    const previous = (await owner.pool.query<{ value: unknown }>("select value from installation_settings where key = $1", [FOUNDING_ORGANIZATION_KEY])).rows[0];
+    await owner.pool.query("insert into installation_settings (key, value) values ($1, to_jsonb($2::text)) on conflict (key) do update set value = excluded.value", [FOUNDING_ORGANIZATION_KEY, founding]);
+    try {
+      await refused(organizationId, e);
+    } finally {
+      if (previous) await owner.pool.query("update installation_settings set value = $2 where key = $1", [FOUNDING_ORGANIZATION_KEY, JSON.stringify(previous.value)]);
+      else await owner.pool.query("delete from installation_settings where key = $1", [FOUNDING_ORGANIZATION_KEY]);
+    }
+  });
+
+  it("a conta que está na empresa por acesso de suporte: account_unavailable, e o vínculo de suporte fica como estava", async () => {
+    const organizationId = await create();
+    const e = email("suporte");
+    const account = (await owner.pool.query<{ id: string }>("insert into accounts (email, password_hash) values ($1, 'sso:abc') returning id", [e])).rows[0]?.id;
+    await owner.pool.query("insert into users (organization_id, account_id, kind, email, name, role) values ($1, $2, 'support', $3, 'Suporte', 'admin')", [organizationId, account, e]);
+    await refused(organizationId, e);
+    expect((await owner.pool.query("select kind, name from users where organization_id = $1 and account_id = $2", [organizationId, account])).rows).toEqual([{ kind: "support", name: "Suporte" }]);
   });
 });

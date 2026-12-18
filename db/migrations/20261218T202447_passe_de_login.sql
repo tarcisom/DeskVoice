@@ -29,5 +29,8 @@ alter table sso_tickets force row level security;
 create policy organization_isolation on sso_tickets
   using (organization_id = nullif(current_setting('app.organization_id', true), '')::uuid)
   with check (organization_id = nullif(current_setting('app.organization_id', true), '')::uuid);
+-- O `select` da organização é a forma "escrita pelo sistema" do teste de isolamento gerado
+-- (`packages/core/test/isolation.db.test.ts`); a RLS acima a prende às próprias linhas, e o que ela
+-- vê do passe é só o hash.
 grant select on sso_tickets to deskvoice_app;
 grant select, insert, update, delete on sso_tickets to deskvoice_system;

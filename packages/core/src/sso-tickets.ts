@@ -16,8 +16,12 @@ import { withSystem } from "./with-org";
  *   emissão lança `organization_unavailable` e o consumo devolve `organization_unavailable`. Também
  *   a organização suspensa, com lápide ou que não existe.
  * - A conta que o passe cria recebe um hash de senha inutilizável (`sso:<hex>`): `verifyPassword` só
- *   aceita `scrypt:` e recusa formato desconhecido, então ela nunca entra por senha. A conta que já
- *   existia ganha o vínculo e mantém a senha que tinha.
+ *   aceita `scrypt:` e recusa formato desconhecido, então ela nunca entra por senha.
+ * - O passe só reaproveita conta que ele mesmo criou e que continua só do serviço: hash `sso:`, sem
+ *   a marca de quem administra a instalação e sem vínculo (de qualquer `kind`) na fundadora. A sessão
+ *   é da CONTA: reaproveitar uma conta com senha ou da administração levaria o serviço às outras
+ *   organizações dela (`switchOrganization`) e à administração da instalação. Fora disso, o consumo
+ *   devolve `account_unavailable`.
  */
 
 export const SSO_TICKET_SECONDS = 60;
@@ -31,7 +35,7 @@ export interface SsoTicketInput {
   role: SsoRole;
 }
 
-export type SsoTicketResult = { userId: string; organizationId: string } | { error: "invalid" | "expired" | "used" | "organization_unavailable" };
+export type SsoTicketResult = { userId: string; organizationId: string } | { error: "invalid" | "expired" | "used" | "organization_unavailable" | "account_unavailable" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ROLES: readonly string[] = ["admin", "operator"];
@@ -82,12 +86,14 @@ export async function issueSsoTicket(db: Db, input: SsoTicketInput, now: Date): 
 
 /**
  * Consome o passe e devolve o vínculo `member` da pessoa na organização: cria a conta se o e-mail não
- * tem, cria o vínculo se ela não tem nesta organização, e senão atualiza nome e papel e reativa o
- * vínculo desativado. A marca de consumo é gravada antes de conferir validade e organização, de
- * propósito: o passe vencido ou recusado também queima.
+ * tem, cria o vínculo se ela não tem nesta organização, e senão atualiza o nome, reativa o vínculo
+ * desativado e troca o papel (o `owner` continua `owner`: o passe nunca rebaixa o dono).
  *
- * Lança `support_link_in_organization` (e o passe não queima) se a conta já está nesta organização
- * por um acesso de suporte: só `support-access.ts` mexe nesse vínculo.
+ * A marca de consumo é gravada antes de qualquer conferência, de propósito: o passe vencido ou
+ * recusado também queima. Todo erro volta na união, sem lançar, para a transação confirmar a marca.
+ * `account_unavailable`: a conta do e-mail não pode ser reaproveitada (veja o comentário do arquivo),
+ * ela já está nesta organização por um acesso de suporte (só `support-access.ts` mexe nesse vínculo),
+ * ou outra transação criou a conta do mesmo e-mail ao mesmo tempo.
  */
 export function consumeSsoTicket(db: Db, ticket: string, now: Date): Promise<SsoTicketResult> {
   return withSystem(db, async (q): Promise<SsoTicketResult> => {
@@ -101,18 +107,31 @@ export function consumeSsoTicket(db: Db, ticket: string, now: Date): Promise<Sso
     if (t.expires_at.getTime() <= now.getTime()) return { error: "expired" };
     if (!(await available(q, t.organization_id))) return { error: "organization_unavailable" };
 
-    const existing = await q.one<{ id: string }>("select id from accounts where email = $1", [t.email]);
+    // A conta travada: dois passes da mesma pessoa não criam o vínculo duas vezes.
+    const existing = await q.one<{ id: string; reusable: boolean }>(
+      `select a.id,
+              (a.password_hash like 'sso:%' and a.installation_admin_at is null
+               and not exists (select 1 from users u join installation_settings s on s.key = $2 and s.value #>> '{}' = u.organization_id::text
+                                where u.account_id = a.id)) as reusable
+         from accounts a where a.email = $1 for update of a`,
+      [t.email, FOUNDING_ORGANIZATION_KEY],
+    );
+    if (existing && !existing.reusable) return { error: "account_unavailable" };
     // Conta sem senha utilizável: só entra por passe. Nenhuma senha produz um hash `sso:`.
+    // `null` = outra transação criou a conta deste e-mail agora mesmo.
     const accountId = existing?.id ?? (await createAccount(q, { email: t.email, passwordHash: `sso:${randomBytes(16).toString("hex")}` }));
-    if (!accountId) throw new Error("consumeSsoTicket: could not create the account");
+    if (!accountId) return { error: "account_unavailable" };
 
-    const link = await q.one<{ id: string; kind: string }>("select id, kind from users where organization_id = $1 and account_id = $2", [t.organization_id, accountId]);
-    if (link && link.kind !== "member") throw new Error("support_link_in_organization");
+    const link = await q.one<{ id: string; kind: string; role: string }>("select id, kind, role from users where organization_id = $1 and account_id = $2", [
+      t.organization_id,
+      accountId,
+    ]);
+    if (link && link.kind !== "member") return { error: "account_unavailable" };
     if (!link) {
       const userId = await addMembership(q, { organizationId: t.organization_id, accountId, name: t.name, role: t.role });
       return { userId, organizationId: t.organization_id };
     }
-    await q.exec("update users set role = $2, name = $3, disabled_at = null where id = $1", [link.id, t.role, t.name]);
+    await q.exec("update users set role = case when role = 'owner' then role else $2 end, name = $3, disabled_at = null where id = $1", [link.id, t.role, t.name]);
     return { userId: link.id, organizationId: t.organization_id };
   });
 }
