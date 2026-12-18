@@ -225,6 +225,8 @@ write_env_files() {
   # deploy/app.env
   env_set_if_missing "$APP_ENV_FILE" DESKVOICE_SECRET_KEY "$(random_base64_32)"
   env_set_if_missing "$APP_ENV_FILE" INTERNAL_TOKEN "$(random_hex 32)"
+  # Segredo das rotas `service/**` do painel (o Atendimento Único chama com ele).
+  env_set_if_missing "$APP_ENV_FILE" SERVICE_TOKEN "$(random_hex 32)"
   env_set_if_missing "$APP_ENV_FILE" ARI_PASSWORD "$(random_hex 24)"
   ensure_agent_token || true
   ensure_waha || true
@@ -971,7 +973,7 @@ converge_whatsapp_keys() {
 # Filtro: troca por *** o valor de todo segredo do .env e o que tiver cara de senha,
 # chave ou token; encurta e-mail e telefone, que são dado pessoal de quem ligou. E-mail é o que
 # termina num rótulo de letras (o TLD): `pacote@1.2.3`, na saída do pnpm, não é e-mail.
-SECRET_KEYS="POSTGRES_PASSWORD APP_DB_PASSWORD SYSTEM_DB_PASSWORD DESKVOICE_SECRET_KEY INTERNAL_TOKEN ARI_PASSWORD UPDATE_AGENT_TOKEN WAHA_API_KEY WACALLS_API_TOKEN WACALLS_ADMIN_PASSWORD"
+SECRET_KEYS="POSTGRES_PASSWORD APP_DB_PASSWORD SYSTEM_DB_PASSWORD DESKVOICE_SECRET_KEY INTERNAL_TOKEN SERVICE_TOKEN ARI_PASSWORD UPDATE_AGENT_TOKEN WAHA_API_KEY WACALLS_API_TOKEN WACALLS_ADMIN_PASSWORD"
 mask_secrets() {  # ... | mask_secrets   (lê os segredos dos três arquivos de ambiente)
   local f key list=""
   for f in "$ENV_FILE" "$APP_ENV_FILE" "$MIGRATE_ENV_FILE"; do

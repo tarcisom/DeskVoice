@@ -68,6 +68,14 @@ export const SUPPORT_SESSION_ROUTES: SupportSessionRoute[] = [
   forbid("system/update", "POST", "dúvida: pede a atualização da instalação inteira com a senha da conta"),
   allow("system/agent", "POST", "rota sem sessão: o agente de atualização se autentica pelo segredo"),
 
+  // O serviço integrado (o Atendimento Único): rotas sem sessão, autenticadas pelo `SERVICE_TOKEN`.
+  // Nada aqui é trabalho da sessão de suporte, que recebe 403 antes de o segredo ser conferido.
+  forbid("service/organizations", "POST", "rota de serviço do Atendimento Único, sem sessão: cria organização"),
+  forbid("service/organizations/[id]", "DELETE", "rota de serviço do Atendimento Único, sem sessão: pede a exclusão da organização"),
+  forbid("service/organizations/[id]/suspension", "POST", "rota de serviço do Atendimento Único, sem sessão: suspende a organização"),
+  forbid("service/organizations/[id]/suspension", "DELETE", "rota de serviço do Atendimento Único, sem sessão: reativa a organização"),
+  forbid("service/organizations/[id]/tickets", "POST", "rota de serviço do Atendimento Único, sem sessão: emite passe de entrada"),
+
   // Destinos de saída que continuam recebendo dados depois da sessão.
   forbid("calls/[id]/share", "POST", "o link público da ligação sobrevive à sessão de suporte"),
   allow("calls/[id]/share", "DELETE", "revoga o link público, não cria acesso"),

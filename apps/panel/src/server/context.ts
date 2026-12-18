@@ -47,6 +47,11 @@ export interface ServerDeps {
   appVersion: string;
   /** Segredo do agente de atualização, gerado pelo instalador. Vazio = nenhum agente é aceito. */
   agentToken: string;
+  /**
+   * Segredo do serviço integrado (o Atendimento Único) nas rotas `service/**` (`SERVICE_TOKEN`,
+   * gerado pelo instalador). Vazio = elas respondem 503 `service_token_missing` a todo pedido.
+   */
+  serviceToken: string;
   /** Acesso ao WAHA da instalação. Chave vazia = o WhatsApp por QR Code não existe neste servidor. */
   waha: WahaOptions;
   /** Injetável para o teste contar quantas tentativas chegam a conferir a senha. */
@@ -84,6 +89,7 @@ export function serverDeps(): ServerDeps {
       trustedProxyHops: trustedProxyHops(process.env),
       appVersion: process.env.APP_VERSION ?? "dev",
       agentToken: process.env.UPDATE_AGENT_TOKEN ?? "",
+      serviceToken: process.env.SERVICE_TOKEN ?? "",
       waha: wahaFromEnv(),
       verifyPassword,
       recordingsDir: process.env.RECORDINGS_DIR ?? DEFAULT_RECORDINGS_DIR,
@@ -109,16 +115,17 @@ export class ApiError extends Error {
   }
 }
 
-/** Resposta de sucesso que também precisa mandar cabeçalhos (o cookie de sessão). */
+/** Resposta de sucesso que também precisa mandar cabeçalhos (o cookie de sessão) ou outro status que não 200. */
 export class Reply {
   constructor(
     readonly data: unknown,
     readonly headers: Record<string, string>,
+    readonly status = 200,
   ) {}
 }
 
 function success(result: unknown): Response {
-  if (result instanceof Reply) return Response.json({ ok: true, data: result.data }, { headers: result.headers });
+  if (result instanceof Reply) return Response.json({ ok: true, data: result.data }, { headers: result.headers, status: result.status });
   return Response.json({ ok: true, data: result ?? null });
 }
 
@@ -134,7 +141,7 @@ export function failure(error: unknown): Response {
   return send(500, "internal_error", "Unexpected server error.");
 }
 
-async function parseBody<S extends ZodType>(request: Request, schema: S | undefined): Promise<z.output<S>> {
+export async function parseBody<S extends ZodType>(request: Request, schema: S | undefined): Promise<z.output<S>> {
   if (!schema) return undefined as z.output<S>;
   let raw: unknown;
   try {
