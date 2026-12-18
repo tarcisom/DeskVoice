@@ -1,0 +1,176 @@
+import { WHATSAPP_CONNECTOR_KEY } from "./caller-message";
+import { CRM_CALL_NOTE_SETTING } from "./crm-call-note";
+import { recordOrgEvent } from "./events";
+import { ORGANIZATION_STATE_LOCK_SQL, recordInstallationEvent } from "./installation";
+import { insertNewOrganization, recordOrgEventFor } from "./organizations";
+import { wakeTaskRunner } from "./queue";
+import { encryptSecret } from "./secrets";
+import { cancelQueuedOnSuspension } from "./suspension";
+import type { Db } from "./types";
+import { withOrg, withSystem } from "./with-org";
+
+/**
+ * O ciclo de vida de uma organização pedido pelo SERVIÇO que a integra (o Atendimento Único), e não
+ * pela administração da instalação: criar, suspender, reativar e pedir a exclusão.
+ *
+ * Diferenças deliberadas para `addOrganization`, `suspendOrganization`, `reactivateOrganization` e
+ * `requestOrganizationDeletion`:
+ * - não há conta-ator: as auditorias gravam `actor_account_id`/`actor_user_id` nulos e
+ *   `actor: "service"` no payload;
+ * - suspender a ÚLTIMA organização ativa é permitido, e excluir a última sem lápide também (cada
+ *   Atendimento Único costuma ter uma só);
+ * - a exclusão não pede o nome digitado nem o motivo (o serviço já confirmou do lado dele), mas
+ *   continua exigindo a organização suspensa;
+ * - criar não mexe na lista de quem administra a instalação.
+ *
+ * Quem confere que o pedido veio mesmo do serviço é a rota que chama.
+ */
+
+const SERVICE = "service";
+export const SERVICE_SUSPENSION_REASON = "Desligado pelo Atendimento Único";
+export const SERVICE_DELETION_REASON = "Empresa excluída no Atendimento Único";
+
+export interface ServiceOrganizationInput {
+  name: string;
+  /** O endereço do CRM (http ou https). Vai em `url` e em `crmUrl` do conector `deskcomm`. */
+  crmUrl: string;
+  /** O token do CRM, em claro. Gravado só cifrado. */
+  crmToken: string;
+}
+
+function checkCrmUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("invalid_crm_url");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("invalid_crm_url");
+  return value;
+}
+
+/**
+ * Cria a organização numa transação só: o mesmo nascimento da tela (`insertNewOrganization`), o
+ * conector `deskcomm` apontando para o CRM com o token cifrado (`settings.secret = true`), a nota da
+ * ligação no CRM ligada (`deskcomm.call_note = true`) e `organization_created` nas duas auditorias.
+ * Lança `invalid_name`, `invalid_crm_url` ou `invalid_crm_token` sem gravar nada.
+ */
+export function createServiceOrganization(db: Db, input: ServiceOrganizationInput, secretKey: Buffer, now: Date): Promise<{ organizationId: string }> {
+  const name = input.name.trim();
+  if (name === "") return Promise.reject(new Error("invalid_name"));
+  if (input.crmToken === "") return Promise.reject(new Error("invalid_crm_token"));
+  let crmUrl: string;
+  try {
+    crmUrl = checkCrmUrl(input.crmUrl);
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+  const connector = { type: "deskcomm", url: crmUrl, crmUrl, token: encryptSecret(input.crmToken, secretKey) };
+  return withSystem(db, async (q) => {
+    const organizationId = await insertNewOrganization(q, name, now);
+    await q.exec("insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, true, $5), ($1, $4, 'true'::jsonb, false, $5)", [
+      organizationId,
+      WHATSAPP_CONNECTOR_KEY,
+      JSON.stringify(connector),
+      CRM_CALL_NOTE_SETTING,
+      now,
+    ]);
+    await recordInstallationEvent(q, now, "organization_created", { actorAccountId: null, organizationId, payload: { name, actor: SERVICE } });
+    await recordOrgEventFor(q, organizationId, "organization_created", { name, actor: SERVICE }, now);
+    return { organizationId };
+  });
+}
+
+/**
+ * Suspende a organização, como `suspendOrganization` (mesma trava, mesmo cancelamento das tarefas
+ * `queued` canceláveis, as duas auditorias), mas sem conta-ator e sem recusar a última ativa. O motivo
+ * gravado é `SERVICE_SUSPENSION_REASON`.
+ */
+export function suspendServiceOrganization(db: Db, organizationId: string, now: Date): Promise<"suspended" | "already_suspended" | "not_found"> {
+  return withOrg(db, organizationId, async (q) => {
+    await q.exec(ORGANIZATION_STATE_LOCK_SQL);
+    // `no key update`: o evento da instalação (outra conexão, logo abaixo) pede `key share` nesta linha.
+    const current = await q.one<{ suspended: boolean }>("select suspended_at is not null as suspended from organizations where id = $1 for no key update", [organizationId]);
+    if (!current) return "not_found" as const;
+    if (current.suspended) return "already_suspended" as const;
+    await q.exec("update organizations set suspended_at = $2, suspended_reason = $3 where id = $1", [organizationId, now, SERVICE_SUSPENSION_REASON]);
+    const canceledTasks = await cancelQueuedOnSuspension(q);
+    const payload = { reason: SERVICE_SUSPENSION_REASON, canceled_tasks: canceledTasks, actor: SERVICE };
+    await recordOrgEvent(q, "organization_suspended", payload, now);
+    await withSystem(db, (system) => recordInstallationEvent(system, now, "organization_suspended", { actorAccountId: null, organizationId, payload }));
+    return "suspended" as const;
+  });
+}
+
+/**
+ * Reativa a organização e troca o token do conector `deskcomm` pelo novo (o serviço revoga o token ao
+ * desligar e manda outro ao religar), numa transação só, por `withOrg` dela. A organização já ativa
+ * só tem o token trocado. A que tem lápide devolve `deleting` e nada muda.
+ *
+ * Se a organização não tem mais o conector `deskcomm` (o operador o trocou no painel), o token não é
+ * gravado em lugar nenhum: a reativação segue, e o payload da auditoria diz `token_updated: false`.
+ */
+export function reactivateServiceOrganization(
+  db: Db,
+  organizationId: string,
+  now: Date,
+  crm: { crmToken: string; secretKey: Buffer },
+): Promise<"active" | "deleting" | "not_found"> {
+  if (crm.crmToken === "") return Promise.reject(new Error("invalid_crm_token"));
+  const token = encryptSecret(crm.crmToken, crm.secretKey);
+  return withOrg(db, organizationId, async (q) => {
+    const current = await q.one<{ suspended: boolean; deleting: boolean }>(
+      "select suspended_at is not null as suspended, deleting_at is not null as deleting from organizations where id = $1 for no key update",
+      [organizationId],
+    );
+    if (!current) return "not_found" as const;
+    if (current.deleting) return "deleting" as const;
+    const tokenUpdated =
+      (await q.exec("update settings set value = jsonb_set(value, '{token}', to_jsonb($2::text)), updated_at = $3 where key = $1 and value->>'type' = 'deskcomm'", [
+        WHATSAPP_CONNECTOR_KEY,
+        token,
+        now,
+      ])) === 1;
+    if (!current.suspended) return "active" as const;
+    // Cancela antes de reativar, como `reactivateOrganization`: o que entrou durante a suspensão não roda.
+    const canceledTasks = await cancelQueuedOnSuspension(q);
+    await q.exec("update organizations set suspended_at = null, suspended_reason = null where id = $1", [organizationId]);
+    const payload = { canceled_tasks: canceledTasks, token_updated: tokenUpdated, actor: SERVICE };
+    await recordOrgEvent(q, "organization_reactivated", payload, now);
+    await withSystem(db, (system) => recordInstallationEvent(system, now, "organization_reactivated", { actorAccountId: null, organizationId, payload }));
+    return "active" as const;
+  });
+}
+
+/**
+ * Pede a exclusão da organização: grava a lápide (`deleting_at`, `deleting_reason` =
+ * `SERVICE_DELETION_REASON`, `deleting_by` nulo) e `organization_deletion_started` na auditoria da
+ * instalação, com a mesma trava da suspensão, e acorda a rotina que termina a exclusão
+ * (`executeOrganizationDeletion`). Repetir devolve `deleting` sem mudar nada.
+ *
+ * Lança `organization_not_suspended` se a organização está ativa, e `update_request_open` se ela tem
+ * pedido de atualização `requested` ou `running` (como `requestOrganizationDeletion`), sem gravar nada.
+ */
+export function requestServiceOrganizationDeletion(db: Db, organizationId: string, now: Date): Promise<"deleting" | "not_found"> {
+  return withSystem(db, async (q) => {
+    await q.exec(ORGANIZATION_STATE_LOCK_SQL);
+    const current = await q.one<{ name: string; suspended: boolean; deleting: boolean }>(
+      "select name, suspended_at is not null as suspended, deleting_at is not null as deleting from organizations where id = $1 for update",
+      [organizationId],
+    );
+    if (!current) return "not_found" as const;
+    if (current.deleting) return "deleting" as const;
+    if (!current.suspended) throw new Error("organization_not_suspended");
+    if (await q.one("select 1 from update_requests where organization_id = $1 and status in ('requested', 'running') limit 1", [organizationId])) {
+      throw new Error("update_request_open");
+    }
+    await q.exec("update organizations set deleting_at = $2, deleting_reason = $3, deleting_by = null where id = $1", [organizationId, now, SERVICE_DELETION_REASON]);
+    await recordInstallationEvent(q, now, "organization_deletion_started", {
+      actorAccountId: null,
+      organizationId,
+      payload: { name: current.name, reason: SERVICE_DELETION_REASON, actor: SERVICE },
+    });
+    await wakeTaskRunner(q);
+    return "deleting" as const;
+  });
+}

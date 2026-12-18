@@ -46,7 +46,7 @@ export function previewNewOrganization(db: Db): Promise<{ explicit: boolean; gra
 }
 
 /** Grava um evento na auditoria de uma organização, de dentro de `withSystem` (que não tem organização). */
-async function recordOrgEventFor(q: OrgQuery, organizationId: string, kind: OrgEventKind, payload: object, at: Date): Promise<void> {
+export async function recordOrgEventFor(q: OrgQuery, organizationId: string, kind: OrgEventKind, payload: object, at: Date): Promise<void> {
   if (!ORG_EVENT_KINDS.includes(kind)) throw new Error(`Unknown organization event kind: ${JSON.stringify(kind)}`);
   // Sem `actor_user_id`: quem fez é a administração da instalação, que não tem vínculo nesta organização.
   await q.exec("insert into organization_events (organization_id, at, kind, actor_user_id, payload) values ($1, $2, $3, null, $4)", [organizationId, at, kind, storableJsonText(payload)]);
