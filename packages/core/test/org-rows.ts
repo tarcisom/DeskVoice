@@ -119,6 +119,15 @@ export function organizationFactories(nextAccount: () => string): Record<string,
     }),
     // Inserida pelo papel de sistema: a organização não escreve aqui (`SYSTEM_WRITTEN_TABLES`).
     organization_limits: (organization_id) => ({ organization_id, max_trunks: 2, max_agents: 5 }),
+    // Inserida pelo papel de sistema: a organização não escreve aqui (`SYSTEM_WRITTEN_TABLES`).
+    sso_tickets: (organization_id) => ({
+      organization_id,
+      token_hash: unique("sso-ticket"),
+      email: `${unique("sso")}@example.com`,
+      name: "Ana",
+      role: "admin",
+      expires_at: at,
+    }),
   };
 }
 

@@ -38,4 +38,5 @@ export const PEOPLE_QUERIES_ALLOWLIST: PeopleQueryException[] = [
   { file: "packages/core/src/invites.ts", query: "select 1 from users where organization_id = $1 and account_id = $2", reason: "um vínculo por conta e organização (`users_one_membership_idx`); o caso do suporte é da 5c" },
   { file: "packages/core/src/support-access.ts", query: "select id, kind from users where organization_id = $1 and account_id = $2", reason: "o vínculo da conta na organização, de qualquer `kind`: recusa o `member` e reativa o `support`" },
   { file: "packages/core/src/share-links.ts", query: "left join users u on u.id = s.created_by", reason: "mostra o nome de quem criou o link" },
+  { file: "packages/core/src/sso-tickets.ts", query: "select id, kind from users where organization_id = $1 and account_id = $2", reason: "o vínculo da conta na organização, de qualquer `kind`: o passe recusa o `support` e reaproveita o `member`" },
 ];
