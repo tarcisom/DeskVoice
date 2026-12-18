@@ -33,6 +33,9 @@ const KNOWN_ERRORS: Record<string, [number, string]> = {
   invalid_crm_token: [400, "The CRM token is empty."],
   invalid_email: [400, "The e-mail is empty."],
   invalid_role: [400, "The role must be admin or operator."],
+  invalid_external_id: [400, "The external id must have 1 to 200 characters and no NUL."],
+  organization_deleting: [409, "The organization is being deleted."],
+  external_id_unavailable: [409, "The external id belongs to an organization the service cannot reach."],
   organization_not_suspended: [409, "Suspend the organization before deleting it."],
   update_request_open: [409, "The organization has an update in progress. Try again later."],
   // 404 para todas (inexistente, suspensa, em exclusão, fundadora): o serviço não distingue uma da outra.

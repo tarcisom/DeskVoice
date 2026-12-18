@@ -40,7 +40,15 @@ export interface ServiceOrganizationInput {
   crmUrl: string;
   /** O token do CRM, em claro. Gravado só cifrado. */
   crmToken: string;
+  /**
+   * O id que o serviço dá à empresa (1 a 200 caracteres, sem NUL), guardado em
+   * `organizations.external_id`, único no banco. Com ele, criar de novo devolve a mesma organização.
+   */
+  externalId?: string;
 }
+
+const EXTERNAL_ID_MAX = 200;
+const externalIdLock = "select pg_advisory_xact_lock(hashtextextended('deskvoice:service.external_id:' || $1, 0))";
 
 /** A organização é a fundadora da instalação? `q` tem de ser de `withSystem`. */
 async function isFounding(q: OrgQuery, organizationId: string): Promise<boolean> {
@@ -64,9 +72,23 @@ function checkCrmUrl(value: string): string {
  * Cria a organização numa transação só: o mesmo nascimento da tela (`insertNewOrganization`), o
  * conector `deskcomm` apontando para o CRM com o token cifrado (`settings.secret = true`), a nota da
  * ligação no CRM ligada (`deskcomm.call_note = true`) e `organization_created` nas duas auditorias.
- * Lança `invalid_name`, `invalid_crm_url` ou `invalid_crm_token` sem gravar nada.
+ * Lança `invalid_name`, `invalid_crm_url`, `invalid_crm_token` ou `invalid_external_id` sem gravar nada.
+ *
+ * Com `externalId`, a criação é idempotente (`created: false` na repetição): se já há organização com
+ * esse id, ela volta como está (nome e suspensão não mudam; só a reativação religa), com o conector
+ * `deskcomm` regravado com o endereço e o token novos e a nota da ligação ligada de novo, sem
+ * auditoria nova. Dois pedidos simultâneos com o mesmo id passam um de cada vez pela trava do id, e o
+ * índice único de `organizations.external_id` garante uma organização só mesmo sem a trava. Lança
+ * `organization_deleting` se ela está em exclusão, e `external_id_unavailable` se ela é a fundadora
+ * (só por SQL: o serviço nunca cria a fundadora), sem gravar nada. Responder como inexistente não
+ * serviria: criar outra com o mesmo id bateria no índice.
  */
-export function createServiceOrganization(db: Db, input: ServiceOrganizationInput, secretKey: Buffer, now: Date): Promise<{ organizationId: string }> {
+export function createServiceOrganization(
+  db: Db,
+  input: ServiceOrganizationInput,
+  secretKey: Buffer,
+  now: Date,
+): Promise<{ organizationId: string; created: boolean }> {
   const name = input.name.trim();
   if (name === "") return Promise.reject(new Error("invalid_name"));
   const crmToken = input.crmToken.trim();
@@ -77,20 +99,45 @@ export function createServiceOrganization(db: Db, input: ServiceOrganizationInpu
   } catch (error) {
     return Promise.reject(error instanceof Error ? error : new Error(String(error)));
   }
-  const connector = { type: "deskcomm", url: crmUrl, crmUrl, token: encryptSecret(crmToken, secretKey) };
+  const externalId = input.externalId;
+  if (externalId !== undefined && (externalId.length === 0 || externalId.length > EXTERNAL_ID_MAX || externalId.includes("\u0000"))) {
+    return Promise.reject(new Error("invalid_external_id"));
+  }
+  const connector = JSON.stringify({ type: "deskcomm", url: crmUrl, crmUrl, token: encryptSecret(crmToken, secretKey) });
   return withSystem(db, async (q) => {
+    if (externalId !== undefined) {
+      await q.exec(externalIdLock, [externalId]);
+      // `no key update`, como a suspensão: o pedido de exclusão (`for update`) espera esta transação.
+      const existing = await q.one<{ id: string; deleting: boolean }>(
+        "select id, deleting_at is not null as deleting from organizations where external_id = $1 for no key update",
+        [externalId],
+      );
+      if (existing) {
+        if (await isFounding(q, existing.id)) throw new Error("external_id_unavailable");
+        if (existing.deleting) throw new Error("organization_deleting");
+        await writeCrmSettings(q, existing.id, connector, now, true);
+        return { organizationId: existing.id, created: false };
+      }
+    }
     const organizationId = await insertNewOrganization(q, name, now);
-    await q.exec("insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, true, $5), ($1, $4, 'true'::jsonb, false, $5)", [
-      organizationId,
-      WHATSAPP_CONNECTOR_KEY,
-      JSON.stringify(connector),
-      CRM_CALL_NOTE_SETTING,
-      now,
-    ]);
+    if (externalId !== undefined) await q.exec("update organizations set external_id = $2 where id = $1", [organizationId, externalId]);
+    await writeCrmSettings(q, organizationId, connector, now, false);
     await recordInstallationEvent(q, now, "organization_created", { actorAccountId: null, organizationId, payload: { name, actor: SERVICE } });
     await recordOrgEventFor(q, organizationId, "organization_created", { name, actor: SERVICE }, now);
-    return { organizationId };
+    return { organizationId, created: true };
   });
+}
+
+/** O conector `deskcomm` (cifrado) e a nota da ligação ligada. `replace`: regrava o que já existe. */
+async function writeCrmSettings(q: OrgQuery, organizationId: string, connector: string, now: Date, replace: boolean): Promise<void> {
+  const conflict = replace ? " on conflict (organization_id, key) do update set value = excluded.value, secret = excluded.secret, updated_at = excluded.updated_at" : "";
+  await q.exec(`insert into settings (organization_id, key, value, secret, updated_at) values ($1, $2, $3, true, $5), ($1, $4, 'true'::jsonb, false, $5)${conflict}`, [
+    organizationId,
+    WHATSAPP_CONNECTOR_KEY,
+    connector,
+    CRM_CALL_NOTE_SETTING,
+    now,
+  ]);
 }
 
 /**

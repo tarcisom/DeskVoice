@@ -93,6 +93,25 @@ describe("the service API", () => {
     expect(await organization(id)).toEqual({ suspended: true, deleting: true });
   });
 
+  it("creates once per externalId: 201 the first time, 200 with the same organization and the new token after", async () => {
+    const externalId = `au-${randomUUID()}`;
+    const body = (crmToken: string) => ({ name: "Empresa com id", crmUrl: "http://app:3000", crmToken, externalId });
+    const first = await send(createOrganization, "POST", { body: body("dsk_primeiro_token") });
+    expect([first.status, first.code]).toEqual([201, undefined]);
+    const id = (first.data as { organizationId: string }).organizationId;
+    expect(first.data).toEqual({ organizationId: id });
+
+    const again = await send(createOrganization, "POST", { body: body("dsk_segundo_token") });
+    expect([again.status, again.code, again.data]).toEqual([200, undefined, { organizationId: id }]);
+    expect(await connectorToken(id)).toBe("dsk_segundo_token");
+
+    // Em exclusão, a repetição é recusada: o serviço não ganha de volta uma empresa que está saindo.
+    await send(suspend, "POST", { id });
+    expect(await send(deleteOrganization, "DELETE", { id })).toMatchObject({ status: 202 });
+    expect(refusal(await send(createOrganization, "POST", { body: body("dsk_terceiro_token") }))).toEqual([409, "organization_deleting"]);
+    expect(await connectorToken(id)).toBe("dsk_segundo_token");
+  });
+
   it("refuses bad input with 400, before writing anything", async () => {
     const bad = async (body: unknown): Promise<[number, string | undefined]> => refusal(await send(createOrganization, "POST", { body }));
     expect(await bad({ name: "X", crmUrl: "ftp://app", crmToken: "dsk_a_b_token" })).toEqual([400, "validation_error"]);
@@ -100,6 +119,10 @@ describe("the service API", () => {
     expect(await bad({ name: "X", crmUrl: "http://app:3000", crmToken: "curto" })).toEqual([400, "validation_error"]);
     expect(await bad({ name: "   ", crmUrl: "http://app:3000", crmToken: "dsk_a_b_token" })).toEqual([400, "validation_error"]);
     expect(await bad({ name: "X", crmUrl: "http://app:3000", crmToken: "dsk_a_b_token", extra: 1 })).toEqual([400, "validation_error"]);
+    expect(await bad({ name: "X", crmUrl: "http://app:3000", crmToken: "dsk_a_b_token", externalId: "" })).toEqual([400, "validation_error"]);
+    expect(await bad({ name: "X", crmUrl: "http://app:3000", crmToken: "dsk_a_b_token", externalId: "x".repeat(201) })).toEqual([400, "validation_error"]);
+    expect(await bad({ name: "X", crmUrl: "http://app:3000", crmToken: "dsk_a_b_token", externalId: "a\u0000b" })).toEqual([400, "validation_error"]);
+    expect(await bad({ name: "X", crmUrl: "http://app:3000", crmToken: "dsk_a_b_token", externalId: 42 })).toEqual([400, "validation_error"]);
 
     const id = await create("Entrada ruim");
     const ticket = async (body: unknown): Promise<[number, string | undefined]> => refusal(await send(issueTicket, "POST", { id, body }));

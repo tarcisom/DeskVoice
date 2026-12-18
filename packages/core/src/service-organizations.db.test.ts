@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { openTestDbs } from "../test/helpers";
 import { CRM_CALL_NOTE_SETTING } from "./crm-call-note";
@@ -170,5 +170,111 @@ describe("empresa criada pelo serviço", () => {
     expect(await suspendServiceOrganization(app, id, now)).toBe("not_found");
     expect(await reactivateServiceOrganization(app, id, now, { crmToken: "dsk_z", secretKey: key })).toBe("not_found");
     expect(await requestServiceOrganizationDeletion(app, id, now)).toBe("not_found");
+  });
+});
+
+describe("empresa criada pelo serviço com id externo", () => {
+  // O banco de teste fica entre execuções: cada id externo nasce único.
+  const externalId = () => `au-${randomUUID()}`;
+  const createWith = (externalIdValue: string | undefined, crmToken = "dsk_x_y", name = "Empresa AU") =>
+    createServiceOrganization(app, { name, crmUrl: "http://app:3000", crmToken, ...(externalIdValue !== undefined && { externalId: externalIdValue }) }, key, now);
+  const withExternalId = async (value: string) =>
+    (await owner.pool.query<{ id: string }>("select id from organizations where external_id = $1", [value])).rows.map((row) => row.id);
+
+  it("a primeira vez cria e grava o id externo", async () => {
+    const id = externalId();
+    const created = await createWith(id, "dsk_primeiro");
+    expect(created.created).toBe(true);
+    expect(await withExternalId(id)).toEqual([created.organizationId]);
+    expect(decryptSecret((await connectorOf(created.organizationId)).token, key)).toBe("dsk_primeiro");
+  });
+
+  it("repetir devolve a mesma empresa, regrava o conector com o token novo e não muda a suspensão", async () => {
+    const id = externalId();
+    const first = await createWith(id, "dsk_primeiro");
+    // O operador desligou a nota e trocou o endereço; a empresa foi suspensa.
+    await owner.pool.query("update settings set value = 'false'::jsonb where organization_id = $1 and key = $2", [first.organizationId, CRM_CALL_NOTE_SETTING]);
+    await owner.pool.query("update settings set value = jsonb_set(value, '{url}', '\"http://outro:1\"') where organization_id = $1 and key = $2", [first.organizationId, WHATSAPP_CONNECTOR_KEY]);
+    await owner.pool.query("update organizations set suspended_at = $2 where id = $1", [first.organizationId, now]);
+
+    const again = await createWith(id, "dsk_segundo", "Outro nome");
+    expect(again).toEqual({ organizationId: first.organizationId, created: false });
+    expect(await withExternalId(id)).toEqual([first.organizationId]);
+    const connector = await connectorOf(first.organizationId);
+    expect(connector).toMatchObject({ type: "deskcomm", url: "http://app:3000", crmUrl: "http://app:3000" });
+    expect(connector.token).not.toContain("dsk_segundo");
+    expect(decryptSecret(connector.token, key)).toBe("dsk_segundo");
+    const settings = await settingsOf(first.organizationId);
+    expect(settings.find((row) => row.key === WHATSAPP_CONNECTOR_KEY)?.secret).toBe(true);
+    expect(settings.find((row) => row.key === CRM_CALL_NOTE_SETTING)?.value).toBe(true);
+    // Continua suspensa: só a reativação muda isso. O nome não muda.
+    expect((await orgRow(first.organizationId))?.suspended_at).toEqual(now);
+    expect((await owner.pool.query("select name from organizations where id = $1", [first.organizationId])).rows[0]).toEqual({ name: "Empresa AU" });
+    // O nascimento fica na auditoria uma vez só.
+    expect((await installationEvents(first.organizationId)).map((event) => event.kind)).toEqual(["organization_created"]);
+  });
+
+  it("dois pedidos ao mesmo tempo com o mesmo id externo criam uma empresa só", async () => {
+    const id = externalId();
+    const [a, b] = await Promise.all([createWith(id, "dsk_corrida_a"), createWith(id, "dsk_corrida_b")]);
+    expect(a.organizationId).toBe(b.organizationId);
+    expect([a.created, b.created].sort()).toEqual([false, true]);
+    expect(await withExternalId(id)).toEqual([a.organizationId]);
+    expect((await owner.pool.query("select 1 from organizations where name = 'Empresa AU' and external_id = $1", [id])).rowCount).toBe(1);
+  });
+
+  it("o banco recusa um segundo dono do mesmo id externo", async () => {
+    const id = externalId();
+    const first = await createWith(id);
+    const second = await createWith(undefined);
+    await expect(owner.pool.query("update organizations set external_id = $2 where id = $1", [second.organizationId, id])).rejects.toThrow(/organizations_external_id_key/);
+    expect(await withExternalId(id)).toEqual([first.organizationId]);
+  });
+
+  it("empresa em exclusão recusa com organization_deleting, sem mudar o conector", async () => {
+    const id = externalId();
+    const { organizationId } = await createWith(id, "dsk_antes");
+    await owner.pool.query("update organizations set suspended_at = $2, deleting_at = $2 where id = $1", [organizationId, now]);
+    try {
+      await expect(createWith(id, "dsk_depois")).rejects.toThrow("organization_deleting");
+      expect(decryptSecret((await connectorOf(organizationId)).token, key)).toBe("dsk_antes");
+    } finally {
+      // Sem a lápide: a rotina de exclusão de outros testes não deve apagar esta.
+      await owner.pool.query("update organizations set deleting_at = null where id = $1", [organizationId]);
+    }
+  });
+
+  it("a fundadora com id externo (só por SQL) recusa com external_id_unavailable, sem mudar nada", async () => {
+    const id = externalId();
+    const { organizationId } = await createWith(id, "dsk_fundadora");
+    const previous = (await owner.pool.query<{ value: unknown }>("select value from installation_settings where key = $1", [FOUNDING_ORGANIZATION_KEY])).rows[0];
+    await owner.pool.query("insert into installation_settings (key, value) values ($1, to_jsonb($2::text)) on conflict (key) do update set value = excluded.value", [FOUNDING_ORGANIZATION_KEY, organizationId]);
+    try {
+      await expect(createWith(id, "dsk_outro")).rejects.toThrow("external_id_unavailable");
+      expect(decryptSecret((await connectorOf(organizationId)).token, key)).toBe("dsk_fundadora");
+      expect(await withExternalId(id)).toEqual([organizationId]);
+    } finally {
+      if (previous) await owner.pool.query("update installation_settings set value = $2 where key = $1", [FOUNDING_ORGANIZATION_KEY, JSON.stringify(previous.value)]);
+      else await owner.pool.query("delete from installation_settings where key = $1", [FOUNDING_ORGANIZATION_KEY]);
+    }
+  });
+
+  it("recusa id externo vazio, longo demais ou com NUL", async () => {
+    await expect(createWith("")).rejects.toThrow("invalid_external_id");
+    await expect(createWith("x".repeat(201))).rejects.toThrow("invalid_external_id");
+    await expect(createWith("a\u0000b")).rejects.toThrow("invalid_external_id");
+    const longest = randomUUID().replace(/-/g, "").padEnd(200, "y");
+    expect((await createWith(longest)).created).toBe(true);
+  });
+
+  it("sem id externo, cada pedido cria uma empresa nova, como antes", async () => {
+    const a = await createWith(undefined);
+    const b = await createWith(undefined);
+    expect(a.organizationId).not.toBe(b.organizationId);
+    expect([a.created, b.created]).toEqual([true, true]);
+    expect((await owner.pool.query("select external_id from organizations where id = any($1::uuid[])", [[a.organizationId, b.organizationId]])).rows).toEqual([
+      { external_id: null },
+      { external_id: null },
+    ]);
   });
 });
