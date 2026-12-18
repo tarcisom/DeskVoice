@@ -240,6 +240,21 @@ export function switchOrganization(db: Db, sessionId: string, accountId: string,
 }
 
 /**
+ * Grava `last_organization_id` da conta do vínculo `userId`, para o próximo login voltar para a
+ * organização `organizationId`. Só grava se o vínculo é mesmo dessa organização. Devolve `false`, sem
+ * mudar nada, quando não é. Quem abre a sessão por fora do login (a entrada por passe) chama isto.
+ */
+export function rememberOrganization(db: Db, userId: string, organizationId: string): Promise<boolean> {
+  return withSystem(db, async (q) => {
+    const changed = await q.exec(
+      "update accounts a set last_organization_id = u.organization_id from users u where u.id = $1 and u.organization_id = $2 and u.account_id = a.id",
+      [userId, organizationId],
+    );
+    return changed === 1;
+  });
+}
+
+/**
  * A única função que responde quem administra a instalação (seção 3.2). Lê ESTADO GRAVADO, nunca a
  * contagem de organizações, que sobe e desce sem que o papel possa mudar de dono:
  *
