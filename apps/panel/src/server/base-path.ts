@@ -1,8 +1,11 @@
+import { withBase } from "../ui/base-path";
+
 /**
- * O ÚNICO ponto onde um caminho do painel ganha o prefixo de publicação (`PANEL_BASE_PATH`). Hoje o
- * painel sai na raiz e o prefixo é vazio; a Tarefa A6 troca o corpo desta função e todo redirect que
- * a usa (a entrada por passe, `auth/sso`) passa a sair já prefixado. `path` começa em "/".
+ * O ponto do servidor onde um caminho do painel ganha o prefixo de publicação (`PANEL_BASE_PATH`).
+ * A fonte é a mesma da tela (`ui/base-path.ts`): sem caminho base, devolve o caminho sem mudar.
+ * Todo redirect montado à mão (a entrada por passe, `auth/sso`) e todo link que o servidor devolve
+ * passa por aqui. `path` começa em "/".
  */
 export function panelPath(path: string): string {
-  return path;
+  return withBase(path);
 }

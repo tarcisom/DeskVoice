@@ -1,13 +1,16 @@
 // A entrada por passe: o navegador chega com `?ticket=` e sai com a sessão e um 303, ou com um 303
 // para o login e sem cookie.
 import { createServiceOrganization, issueSsoTicket, withSystem } from "@deskvoice/core";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { SECRET_KEY, startPanel } from "../../../../test/kit";
 import { SESSION_COOKIE, findSession, readCookie } from "../../../server/context";
 import { GET as enter } from "./auth/sso/route";
 
 const panel = startPanel();
 afterAll(() => panel.close());
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const create = async (): Promise<string> =>
   (await createServiceOrganization(panel.app, { name: "Empresa do AU", crmUrl: "http://app:3000", crmToken: "dsk_a_b" }, SECRET_KEY, panel.clock.at)).organizationId;
@@ -68,5 +71,23 @@ describe("GET /api/v1/auth/sso", () => {
     await withSystem(panel.app, (q) => q.exec("insert into accounts (email, password_hash) values ($1, 'scrypt:x')", [email]));
     const { ticket } = await issue(organizationId, email);
     expect(refusal(await open(ticket))).toEqual([303, "/login?sso=organization_unavailable", null]);
+  });
+
+  it("under a base path, both the session and the refusal stay inside it", async () => {
+    vi.stubEnv("NEXT_PUBLIC_PANEL_BASE_PATH", "/voz");
+    const { ticket } = await issue(await create());
+    const res = await open(ticket);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/voz/calls");
+    // O cookie vale só no caminho do painel: o resto do site que o embute não o recebe.
+    expect(res.headers.get("set-cookie")).toContain("; Path=/voz;");
+    expect(refusal(await open(ticket))).toEqual([303, "/voz/login?sso=used", null]);
+    expect(refusal(await open(null))).toEqual([303, "/voz/login?sso=invalid", null]);
+  });
+
+  it("without a base path, the cookie stays on the whole site, as before", async () => {
+    const res = await open((await issue(await create())).ticket);
+    expect(res.headers.get("location")).toBe("/calls");
+    expect(res.headers.get("set-cookie")).toContain("; Path=/;");
   });
 });

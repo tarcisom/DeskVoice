@@ -1,21 +1,33 @@
 "use client";
 
 import { Waveform } from "@phosphor-icons/react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import en from "../../i18n/en/login";
 import es from "../../i18n/es/login";
 import ptBR from "../../i18n/pt-BR/login";
 import { useDict } from "../../i18n/provider";
 import { api } from "../../ui/api";
+import { withBase } from "../../ui/base-path";
 import { useErrorText } from "../../ui/errors";
-import { Button, Field, TextInput } from "../../ui/kit";
+import { Button, Field, Notice, TextInput } from "../../ui/kit";
 import { LocaleSelect } from "../../ui/shell";
+
+const SSO_REFUSALS = ["invalid", "expired", "used", "organization_unavailable"] as const;
+type SsoRefusal = (typeof SSO_REFUSALS)[number];
+const ssoRefusal = (value: string | null): SsoRefusal | null => SSO_REFUSALS.find((refusal) => refusal === value) ?? null;
 
 export default function LoginPage() {
   const t = useDict(ptBR, en, es);
   const errorText = useErrorText();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [sso, setSso] = useState<SsoRefusal | null>(null);
+
+  // A entrada por passe recusada volta para cá com `?sso=<motivo>`. Lido depois de montar (e não com
+  // `useSearchParams`) para a página continuar estática.
+  useEffect(() => {
+    setSso(ssoRefusal(new URLSearchParams(window.location.search).get("sso")));
+  }, []);
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -24,7 +36,7 @@ export default function LoginPage() {
     setError("");
     try {
       await api("/auth/login", { body: { email: form.get("email"), password: form.get("password") } });
-      window.location.assign("/calls");
+      window.location.assign(withBase("/calls"));
     } catch (failure) {
       setError(errorText(failure));
       setBusy(false);
@@ -45,6 +57,7 @@ export default function LoginPage() {
           <h1 className="text-[1.75rem] leading-tight font-bold tracking-[-0.01em]">{t.title}</h1>
           <p className="text-muted">{t.lead}</p>
         </div>
+        {sso ? <Notice tone="warn">{t.sso[sso]}</Notice> : null}
         <form onSubmit={(event) => void submit(event)} className="grid gap-4">
           <Field label={t.email}>
             <TextInput name="email" type="email" autoComplete="username" required autoFocus />

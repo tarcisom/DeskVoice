@@ -10,6 +10,7 @@ import { fill } from "../i18n/locales";
 import ptBR from "../i18n/pt-BR/common";
 import { useDict } from "../i18n/provider";
 import { api, useApi } from "./api";
+import { withBase } from "./base-path";
 import { Button, Notice, PageHeader, Panel } from "./kit";
 import { MeContext, type Membership } from "./me";
 import { LocaleSelect } from "./shell";
@@ -45,7 +46,7 @@ export function SuspendedShell({ me, organization, children }: { me: Me; organiz
             aria-label={t.actions.signOut}
             title={t.actions.signOut}
             className="grid size-8 cursor-pointer place-items-center rounded-xs text-muted hover:bg-sunken hover:text-ink"
-            onClick={() => void api("/auth/logout", { method: "POST" }).finally(() => window.location.assign("/login"))}
+            onClick={() => void api("/auth/logout", { method: "POST" }).finally(() => window.location.assign(withBase("/login")))}
           >
             <SignOut size={18} weight="duotone" aria-hidden />
           </button>
@@ -76,7 +77,7 @@ export function SuspendedShell({ me, organization, children }: { me: Me; organiz
                           onClick={() => {
                             setBusy(true);
                             void api("/auth/switch", { body: { organizationId: membership.organizationId } }).then(
-                              () => window.location.assign("/calls"),
+                              () => window.location.assign(withBase("/calls")),
                               () => window.location.reload(),
                             );
                           }}

@@ -158,6 +158,7 @@ fi
 # A conversa acontece de DENTRO do contêiner do painel, direto na porta dele: a rota do agente
 # não passa pelo Caddy, então quem está na internet não chega a ela. O segredo e o relato vão
 # pela entrada padrão, nunca na linha de comando (que aparece na lista de processos).
+# `__PANEL_BASE__` vira o caminho base do painel (panel_base, vazio na raiz) na hora de rodar.
 # shellcheck disable=SC2016  # é JavaScript, não bash: nada aqui deve ser expandido
 SPEAK_JS='let s="";process.stdin.on("data",d=>s+=d).on("end",async()=>{
 const [token,version,target,outcome,toVersion,failureAt,failureDetail,wa,waReason,waWarning,waFree,waNeed,wc,wcReason,wcWarning,wcFree,wcNeed,kept,...rest]=s.split("\n");
@@ -167,7 +168,7 @@ if(wa)body.whatsapp=service(wa,waReason,waWarning,waFree,waNeed);
 if(wc)body.whatsappCalls=service(wc,wcReason,wcWarning,wcFree,wcNeed);
 if(outcome)body.result={outcome,...(toVersion&&{toVersion}),...(kept&&{outputKept:true}),detail:rest.join("\n")};
 if(failureAt)body.lastFailure={at:failureAt,detail:failureDetail};
-try{const r=await fetch("http://127.0.0.1:3000/api/v1/system/agent",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+try{const r=await fetch("http://127.0.0.1:3000__PANEL_BASE__/api/v1/system/agent",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
 const j=await r.json().catch(()=>null);
 const yes=(v)=>v===true?"true":v===false?"false":"unknown";
 if(r.ok&&j&&j.ok===true&&j.data&&typeof j.data.update==="boolean"){console.log("update="+j.data.update+" whatsapp="+yes(j.data.whatsapp)+" whatsappCalls="+yes(j.data.whatsappCalls));return}
@@ -324,7 +325,7 @@ speak() {
     service_report wacalls
     printf '%s\n' "$kept"
     if [ -f "$PENDING" ]; then sed 1,2d "$PENDING"; fi
-  } | with_deadline "$DEADLINE" dc exec -T panel node -e "$SPEAK_JS" 2>/dev/null || code=$?
+  } | with_deadline "$DEADLINE" dc exec -T panel node -e "${SPEAK_JS//__PANEL_BASE__/$(panel_base)}" 2>/dev/null || code=$?
   if [ "$code" = 124 ]; then echo "error=o painel não respondeu em ${DEADLINE}s"; fi
   return "$code"
 }

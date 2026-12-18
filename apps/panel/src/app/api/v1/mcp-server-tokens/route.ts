@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { handle } from "../../../../server/context";
+import { panelPath } from "../../../../server/base-path";
 import { createServerToken, listServerTokens } from "../../../../server/mcp-server-tokens";
 
 /**
@@ -7,8 +8,9 @@ import { createServerToken, listServerTokens } from "../../../../server/mcp-serv
  * `POST /api/mcp` com o token). Criar aqui devolve o valor em claro UMA vez: não há como reler.
  */
 export const GET = handle({ configure: true }, async ({ q, deps }) => ({
-  // O endereço que o sistema de fora usa: o Caddy leva `/mcp` até `POST /api/mcp`.
-  endpoint: new URL("/mcp", deps.publicUrl).toString(),
+  // O endereço que o sistema de fora usa: o Caddy leva `/mcp` até `POST /api/mcp` (sob caminho
+  // base, quem leva é o próprio painel: ver `rewrites` em next.config.ts).
+  endpoint: new URL(panelPath("/mcp"), deps.publicUrl).toString(),
   tokens: await listServerTokens(q),
 }));
 

@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { SHARE_MAX_USES, SHARE_TTL_HOURS, createShareLink, liveShareLinks, recordOrgEvent, recordingPath, revokeShareLinks } from "@deskvoice/core";
 import { z } from "zod";
 import { ApiError, handle, notFound } from "../../../../../../server/context";
+import { panelPath } from "../../../../../../server/base-path";
 
 // O link nasce sempre com o prazo e os usos do registro 0019. Um corpo que tente mudá-los é
 // recusado, em vez de ignorado: quem pediu 30 dias fica sabendo que não terá.
@@ -39,7 +40,7 @@ export const POST = handle({ support: false, body, configure: true }, async ({ q
   const now = deps.clock.now();
   const link = await createShareLink(q, { callId: id, now, createdBy: session.userId });
   await recordOrgEvent(q, "share_created", { callId: id, linkId: link.id, expiresAt: link.expiresAt.toISOString(), maxUses: link.maxUses }, now, session.userId);
-  return { id: link.id, url: new URL(`/s/${link.token}`, deps.publicUrl).toString(), expiresAt: link.expiresAt, maxUses: link.maxUses };
+  return { id: link.id, url: new URL(panelPath(`/s/${link.token}`), deps.publicUrl).toString(), expiresAt: link.expiresAt, maxUses: link.maxUses };
 });
 
 /** Revoga na hora todos os links vivos da chamada. */

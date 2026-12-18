@@ -33,6 +33,11 @@ CMD ["pnpm", "--filter", "@deskvoice/voice", "start"]
 FROM base AS panel-build
 COPY apps/panel ./apps/panel
 ENV NEXT_TELEMETRY_DISABLED=1
+# O caminho base (`/voz`) e quem pode embutir o painel (`self`) entram na construção: o Next grava
+# os dois no que gera. Vazios, o painel sai na raiz e não aceita ser embutido, como sempre.
+ARG PANEL_BASE_PATH=
+ARG PANEL_FRAME_ANCESTORS=
+ENV PANEL_BASE_PATH=$PANEL_BASE_PATH PANEL_FRAME_ANCESTORS=$PANEL_FRAME_ANCESTORS
 RUN pnpm --filter @deskvoice/panel build
 
 FROM node:22.23.5-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS panel
@@ -41,6 +46,9 @@ ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 COPY --from=panel-build /app/apps/panel/.next/standalone ./
 COPY --from=panel-build /app/apps/panel/.next/static ./apps/panel/.next/static
 COPY --from=panel-build /app/apps/panel/public ./apps/panel/public
+# A imagem lembra o próprio caminho base: o healthcheck do Compose e as sondas de install/ o usam.
+ARG PANEL_BASE_PATH=
+ENV PANEL_BASE_PATH=$PANEL_BASE_PATH
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
 EXPOSE 3000

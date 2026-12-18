@@ -3,6 +3,7 @@ import { DEFAULT_RECORDINGS_DIR, ORGANIZATION_SUSPENDED, createDb, endSupportAcc
 import { wahaFromEnv, type WahaOptions } from "@deskvoice/tools/waha";
 import type { z, ZodType } from "zod";
 import { trustedProxyHops } from "./client-ip";
+import { basePath } from "../ui/base-path";
 
 export type Role = "owner" | "admin" | "operator";
 
@@ -165,10 +166,11 @@ export function readCookie(request: Request, name: string): string | undefined {
   return undefined;
 }
 
+/** O cookie vale só no caminho do painel: sob `/voz`, o resto do site que o embute não o recebe. */
 export function sessionCookie(token: string, deps: ServerDeps): string {
   const secure = deps.publicUrl.startsWith("https:") ? "; Secure" : "";
   const maxAge = token === "" ? 0 : SESSION_SECONDS;
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+  return `${SESSION_COOKIE}=${token}; Path=${basePath() || "/"}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
 /** Cria a sessão e devolve o token em claro; o banco só recebe o hash. */

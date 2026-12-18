@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { hashToken } from "@deskvoice/core";
 import { z } from "zod";
 import { ApiError, handle, type Role } from "../../../../../server/context";
+import { panelPath } from "../../../../../server/base-path";
 import { roleName, typedEmail } from "../../../../../server/shapes";
 import { requireOwnerToManage } from "../../../../../server/team";
 
@@ -27,5 +28,5 @@ export const POST = handle({ support: false, body, configure: true }, async ({ q
   // O link é o único lugar em que o token aparece, e só nesta resposta. O endereço é o público da
   // instalação; se a pessoa abriu o painel por outro (IP e porta, sem proxy), vale o que ela usou.
   const origin = url.host === new URL(deps.publicUrl).host ? new URL(deps.publicUrl).origin : url.origin;
-  return { id: invite?.id, link: `${origin}/invite/${token}` };
+  return { id: invite?.id, link: `${origin}${panelPath(`/invite/${token}`)}` };
 });

@@ -2,6 +2,7 @@ import { open } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { consumeShareUse, findLiveShare, recordOrgEvent, recordingPath, withOrg } from "@deskvoice/core";
 import { serverDeps } from "../../../../server/context";
+import { panelPath } from "../../../../server/base-path";
 
 /**
  * O download da gravação pelo link de quem ligou, sem sessão. Cada download gasta um uso.
@@ -17,7 +18,7 @@ const NO_TRACE = { "cache-control": "private, no-store", "referrer-policy": "no-
 
 export async function GET(_request: Request, context: { params: Promise<{ token: string }> }): Promise<Response> {
   const { token } = await context.params;
-  const back = (): Response => new Response(null, { status: 303, headers: { ...NO_TRACE, location: `/s/${encodeURIComponent(token)}` } });
+  const back = (): Response => new Response(null, { status: 303, headers: { ...NO_TRACE, location: panelPath(`/s/${encodeURIComponent(token)}`) } });
   const deps = serverDeps();
   const now = deps.clock.now();
 

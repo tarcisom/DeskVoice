@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { withBase } from "./base-path";
 
 export class ApiFailure extends Error {
   constructor(
@@ -21,7 +22,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   let response: Response;
   let envelope: Envelope<T>;
   try {
-    response = await fetch(`/api/v1${path}`, {
+    response = await fetch(withBase(`/api/v1${path}`), {
       method: options.method ?? (options.body === undefined ? "GET" : "POST"),
       headers: options.body === undefined ? undefined : { "content-type": "application/json" },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -32,7 +33,7 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   }
   if (envelope.ok) return envelope.data;
   // Sessão vencida no meio do uso: volta para a entrada em vez de mostrar erro em cada bloco.
-  if (response.status === 401 && !path.startsWith("/auth/")) window.location.assign("/login");
+  if (response.status === 401 && !path.startsWith("/auth/")) window.location.assign(withBase("/login"));
   throw new ApiFailure(envelope.error.code, envelope.error.message, response.status, envelope.error.detail);
 }
 

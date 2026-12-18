@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { withBase } from "./base-path";
 
 export interface LiveSignal {
   callId: string;
@@ -14,7 +15,7 @@ const LiveContext = createContext<Set<Listener> | null>(null);
 export function LiveProvider({ children }: { children: ReactNode }) {
   const [listeners] = useState(() => new Set<Listener>());
   useEffect(() => {
-    const source = new EventSource("/api/v1/events/stream");
+    const source = new EventSource(withBase("/api/v1/events/stream"));
     source.onmessage = (message) => {
       const signal = JSON.parse(String(message.data)) as LiveSignal;
       for (const listener of listeners) listener(signal);

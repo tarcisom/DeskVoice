@@ -1,6 +1,7 @@
 import { createFirstOwnerInvite } from "@deskvoice/core";
 import { z } from "zod";
 import { ApiError, notFound } from "../../../../../../../server/context";
+import { panelPath } from "../../../../../../../server/base-path";
 import { typedEmail } from "../../../../../../../server/shapes";
 import { handleInstallation } from "../../../handle";
 
@@ -20,5 +21,5 @@ export const POST = handleInstallation({ support: false, body }, async ({ body, 
   }
   // Como na tela Equipe: o endereço público da instalação, ou o que a pessoa usou para abrir o painel.
   const origin = url.host === new URL(deps.publicUrl).host ? new URL(deps.publicUrl).origin : url.origin;
-  return { link: `${origin}/invite/${result.token}` };
+  return { link: `${origin}${panelPath(`/invite/${result.token}`)}` };
 });

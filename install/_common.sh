@@ -86,6 +86,10 @@ env_get() {  # env_get <arquivo> <CHAVE> → valor (vazio se não existir)
   [ -f "$1" ] || return 0
   sed -n "s/^$2=//p" "$1" | head -n 1
 }
+# O caminho base do painel (`PANEL_BASE_PATH`, por exemplo `/voz`), ou nada: na raiz. Quem constrói
+# a imagem do painel com `--build-arg PANEL_BASE_PATH=...` grava o mesmo valor em deploy/app.env, e
+# as sondas que falam com o painel o põem na frente das rotas dele. Vazio, nada muda.
+panel_base() { env_get "$APP_ENV_FILE" PANEL_BASE_PATH | sed 's:/*$::'; }
 env_set() {  # env_set <arquivo> <CHAVE> <valor>: troca ou acrescenta; arquivo sempre 600
   local file="$1" key="$2" tmp
   ( umask 077; [ -f "$file" ] || : > "$file" )
@@ -538,15 +542,16 @@ const m=require('$1');let s='';process.stdin.on('data',d=>s+=d).on('end',async()
 const i=s.indexOf('\\n'),email=s.slice(0,i).trim().toLowerCase(),password=s.slice(i+1);
 const call=(method,path,headers,body)=>new Promise(done=>{const q=m.request({host:'caddy',port:$2,path,method,servername:'$3',headers:{Host:'$3',...headers},rejectUnauthorized:false,timeout:15000},r=>{let b='';r.on('data',d=>b+=d).on('end',()=>done({status:r.statusCode,cookie:(r.headers['set-cookie']||[]).map(c=>c.split(';')[0]).join('; '),body:b}))});
 q.on('timeout',()=>q.destroy(new Error('sem resposta em 15s')));q.on('error',e=>done({status:0,error:String(e.code||e.message).replace(/[\\n|]/g,' ')}));if(body)q.write(body);q.end()});
+const base='$(panel_base)';
 const sent=JSON.stringify({email,password});
-const login=await call('POST','/api/v1/auth/login',{'content-type':'application/json','content-length':Buffer.byteLength(sent)},sent);
+const login=await call('POST',base+'/api/v1/auth/login',{'content-type':'application/json','content-length':Buffer.byteLength(sent)},sent);
 if(login.status===0)return console.log('unreachable|'+login.error);
 if(login.status===429)return console.log('limited|429');
 if(login.status===400||login.status===401)return console.log('rejected|'+login.status);
 if(login.status!==200||!login.cookie)return console.log('unreachable|HTTP '+login.status);
-const me=await call('GET','/api/v1/auth/me',{cookie:login.cookie});
+const me=await call('GET',base+'/api/v1/auth/me',{cookie:login.cookie});
 let who='';try{who=String(JSON.parse(me.body).data.email).toLowerCase()}catch(e){who=''}
-await call('POST','/api/v1/auth/logout',{cookie:login.cookie});
+await call('POST',base+'/api/v1/auth/logout',{cookie:login.cookie});
 console.log(me.status===200&&who===email?'ok|200':'session|'+me.status)});
 JS
 }
@@ -577,7 +582,7 @@ published_probe_url() {
 #   probe_published <endereço de published_probe_url>
 probe_published() {
   have curl || return 0
-  curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1/api/v1/system/health" 2>/dev/null || true
+  curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1$(panel_base)/api/v1/system/health" 2>/dev/null || true
 }
 # O nosso Caddy é quem está nas portas 80/443? (1 = sim.) Rodando com o arquivo atual publicando
 # a 80, ou rodando numa instalação antiga, de antes de o arquivo existir nesse modo.

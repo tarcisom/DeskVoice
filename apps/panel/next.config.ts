@@ -1,8 +1,28 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 
+/**
+ * O caminho base em que o painel é publicado (`/voz` no Atendimento Único), ou nenhum: na raiz, como
+ * o original. É gravado na construção, junto com a cópia que a tela e as rotas leem
+ * (`NEXT_PUBLIC_PANEL_BASE_PATH`, em src/ui/base-path.ts): o mesmo valor nos dois lados.
+ */
+const rawBasePath = (process.env.PANEL_BASE_PATH ?? "").replace(/\/+$/, "");
+const basePath = rawBasePath === "" ? undefined : rawBasePath;
+
+/**
+ * Quem pode embutir o painel num iframe. Só dois valores: nenhum site (padrão) ou o mesmo site
+ * (`PANEL_FRAME_ANCESTORS=self`, o Atendimento Único mostra o painel dentro da tela dele). Qualquer
+ * outro valor continua proibindo: não há lista de domínios de fora.
+ */
+const sameSiteFrames = process.env.PANEL_FRAME_ANCESTORS === "self";
+
 const config: NextConfig = {
   output: "standalone",
+  ...(basePath !== undefined && { basePath }),
+  env: { NEXT_PUBLIC_PANEL_BASE_PATH: basePath ?? "" },
+  // Sob caminho base não há o Caddy do DeskVoice na frente para levar `/mcp` até `/api/mcp`: o
+  // próprio painel faz o atalho (o Next põe o caminho base nos dois lados). Na raiz, quem faz é o Caddy.
+  ...(basePath !== undefined && { rewrites: async () => [{ source: "/mcp", destination: "/api/mcp" }] }),
   devIndicators: false,
   transpilePackages: ["@deskvoice/core", "@deskvoice/tools", "@deskvoice/voice-engine"],
   // A raiz é o monorepo: os pacotes `@deskvoice/*` e as pastas de motores e ferramentas ficam fora de apps/panel.
@@ -26,9 +46,10 @@ const config: NextConfig = {
       {
         source: "/:path*",
         headers: [
-          // Ninguém embute o painel: os botões de transferir, apagar e atualizar ficam a um clique.
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; form-action 'self'" },
+          // Ninguém embute o painel: os botões de transferir, apagar e atualizar ficam a um clique. A
+          // exceção é o mesmo site, quando a instalação pede (`PANEL_FRAME_ANCESTORS=self`).
+          { key: "X-Frame-Options", value: sameSiteFrames ? "SAMEORIGIN" : "DENY" },
+          { key: "Content-Security-Policy", value: `frame-ancestors ${sameSiteFrames ? "'self'" : "'none'"}; base-uri 'self'; form-action 'self'` },
           // O painel serve só os tipos que gera: um upload que adivinhe HTML não vira página.
           { key: "X-Content-Type-Options", value: "nosniff" },
           // Sem `includeSubDomains`: o painel pode estar no domínio principal da empresa, e não sabe o

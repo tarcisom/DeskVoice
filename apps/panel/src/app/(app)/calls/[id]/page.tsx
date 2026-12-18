@@ -12,6 +12,7 @@ import ptBRCommon from "../../../../i18n/pt-BR/common";
 import ptBR from "../../../../i18n/pt-BR/timeline";
 import { useDict, useLocale } from "../../../../i18n/provider";
 import { api, useApi } from "../../../../ui/api";
+import { withBase } from "../../../../ui/base-path";
 import { useErrorText } from "../../../../ui/errors";
 import { formatCaller, formatDateTime, formatDuration, formatMoney, secondsBetween } from "../../../../ui/format";
 import { Badge, Button, Notice, Skeleton, TextInput, type Tone } from "../../../../ui/kit";
@@ -221,7 +222,7 @@ function Recording({ id, title, missing, children }: { id: string; title: string
   return (
     <section className="grid max-w-[72ch] gap-1.5">
       <h2 className="text-[0.8rem] font-bold text-muted">{title}</h2>
-      {absent ? <p className="text-muted">{missing}</p> : <audio controls preload="metadata" src={`/api/v1/calls/${id}/recording`} onError={() => setAbsent(true)} className="w-full" />}
+      {absent ? <p className="text-muted">{missing}</p> : <audio controls preload="metadata" src={withBase(`/api/v1/calls/${id}/recording`)} onError={() => setAbsent(true)} className="w-full" />}
       {absent ? null : children}
     </section>
   );

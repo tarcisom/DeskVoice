@@ -1,5 +1,6 @@
 import { IVR_MIN_PROMPT_MS } from "@deskvoice/core/ivr";
 import { ApiFailure } from "./api";
+import { withBase } from "./base-path";
 
 /** A taxa da linha: o anúncio sai do navegador já em PCM16 mono a 8 kHz, como o servidor exige. */
 export const ANNOUNCEMENT_SAMPLE_RATE = 8000;
@@ -68,7 +69,7 @@ export async function uploadAnnouncement(menuId: string, wav: Blob): Promise<{ i
   let response: Response;
   let envelope: { ok: true; data: { id: string; promptAudioMs: number } } | { ok: false; error: { code: string; message: string } };
   try {
-    response = await fetch(`/api/v1/ivr-menus/${menuId}/audio`, { method: "PUT", headers: { "content-type": "audio/wav" }, body: wav });
+    response = await fetch(withBase(`/api/v1/ivr-menus/${menuId}/audio`), { method: "PUT", headers: { "content-type": "audio/wav" }, body: wav });
     envelope = (await response.json()) as typeof envelope;
   } catch (error) {
     throw new ApiFailure("network", error instanceof Error ? error.message : String(error), 0);
