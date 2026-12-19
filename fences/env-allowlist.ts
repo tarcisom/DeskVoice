@@ -29,6 +29,9 @@ export const ENV_ALLOWLIST: Record<string, "generated" | "default"> = {
   // Token com que o processo de voz fala com o WaCalls (ligação pelo WhatsApp). Fica em `deploy/.env`,
   // e o Compose o entrega só à voz e ao `wacalls`; o painel nunca o recebe.
   WACALLS_API_TOKEN: "generated",
+  // Segredo com que o serviço integrado (o Atendimento Único) chama as rotas `service/**` do painel.
+  // Fica em `deploy/app.env`, gerado por `install/_common.sh`; sem ele, essas rotas respondem 503.
+  SERVICE_TOKEN: "generated",
   APP_DB_PASSWORD: "generated",
   SYSTEM_DB_PASSWORD: "generated",
 
@@ -39,6 +42,13 @@ export const ENV_ALLOWLIST: Record<string, "generated" | "default"> = {
   RTP_START: "default",
   RTP_END: "default",
   PANEL_PORT: "default",
+  // Caminho base do painel (padrão vazio: na raiz). Lido na construção da imagem (`--build-arg`) e
+  // copiado para `NEXT_PUBLIC_PANEL_BASE_PATH`, que a tela e as rotas leem; o healthcheck do Compose
+  // e os scripts de install/ o usam para prefixar as sondas.
+  PANEL_BASE_PATH: "default",
+  NEXT_PUBLIC_PANEL_BASE_PATH: "default",
+  // Quem pode embutir o painel (padrão `none`; `self` = só o mesmo site). Lido na construção.
+  PANEL_FRAME_ANCESTORS: "default",
   // Proxies confiáveis à frente do painel (padrão 0; o instalador grava 1 com o Caddy do DeskVoice recebendo o visitante, 2 atrás do proxy do operador): decide de onde ler o IP do cliente.
   TRUSTED_PROXY_HOPS: "default",
   VOICE_INTERNAL_URL: "default",

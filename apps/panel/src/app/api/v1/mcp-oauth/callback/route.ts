@@ -1,4 +1,5 @@
 import { ApiError, requireSession, serverDeps } from "../../../../../server/context";
+import { panelPath } from "../../../../../server/base-path";
 import { finishOAuth } from "../../../../../server/mcp-oauth";
 
 /**
@@ -16,7 +17,7 @@ export async function GET(request: Request): Promise<Response> {
   const back = (query: string): Response =>
     new Response(null, {
       status: 303,
-      headers: { location: `${deps.publicUrl}/settings/integrations?${query}` },
+      headers: { location: `${deps.publicUrl}${panelPath("/settings/integrations")}?${query}` },
     });
   const refused = url.searchParams.get("error");
   if (refused !== null) return back(`mcp=erro&motivo=${encodeURIComponent(refused.slice(0, 60))}`);

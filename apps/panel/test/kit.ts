@@ -15,6 +15,7 @@ type FakeFetch = (url: string, init: RequestInit) => Response | Promise<Response
 export const NOW = new Date("2026-03-01T15:00:00.000Z");
 export const SECRET_KEY = Buffer.alloc(32, 7);
 export const AGENT_TOKEN = "agent-test-token";
+export const SERVICE_TOKEN = "service-test-token";
 
 /** Liga as rotas ao banco de teste, com relógio fixo e um processo de voz falso. */
 /** Corpo JSON quando é JSON; o texto cru quando não é (o form-urlencoded do OAuth, por exemplo). */
@@ -56,6 +57,7 @@ export function startPanel(): { app: Db; deps: ServerDeps; clock: { at: Date }; 
     trustedProxyHops: 1,
     appVersion: "0.1.0",
     agentToken: AGENT_TOKEN,
+    serviceToken: SERVICE_TOKEN,
     waha: { apiKey: "" },
     verifyPassword,
     recordingsDir: mkdtempSync(path.join(tmpdir(), "deskvoice-panel-recordings-")),

@@ -13,6 +13,7 @@ import ptBR, { type IvrDictionary } from "../../../i18n/pt-BR/ivr";
 import { useDict } from "../../../i18n/provider";
 import { convertAnnouncement, uploadAnnouncement } from "../../../ui/announcement-audio";
 import { api, useApi } from "../../../ui/api";
+import { withBase } from "../../../ui/base-path";
 import { useAction } from "../../../ui/errors";
 import { formatPhone } from "../../../ui/format";
 import { Badge, Button, Field, Notice, Panel, Select, TextInput } from "../../../ui/kit";
@@ -257,7 +258,7 @@ function Announcement({ menu, t, onSaved }: { menu: IvrMenu; t: IvrDictionary; o
       {menu.promptAudioMs ? (
         <>
           <p className="text-[0.87rem] text-muted">{fill(t.announcementLength, { seconds: seconds(menu.promptAudioMs) })}</p>
-          <audio controls preload="none" aria-label={t.listen} src={`/api/v1/ivr-menus/${menu.id}/audio?v=${encodeURIComponent(menu.updatedAt)}`} className="w-full max-w-md" />
+          <audio controls preload="none" aria-label={t.listen} src={withBase(`/api/v1/ivr-menus/${menu.id}/audio?v=${encodeURIComponent(menu.updatedAt)}`)} className="w-full max-w-md" />
         </>
       ) : (
         <Notice tone="warn">{t.announcementMissing}</Notice>

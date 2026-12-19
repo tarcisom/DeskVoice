@@ -458,6 +458,15 @@ out="$(FAKE_UID=0 PATH="$NOIPT_PATH" bash "$H" 2>&1)"
 contains "root sem iptables: não há iptables" "$(line 'Firewall')" "não há iptables nesta máquina"
 rm -f "$FAKE_DIR/docker_user_unit"; : > "$FAKE_DIR/iptables_DOCKER-USER"
 
+# Painel construído sob um caminho base (PANEL_BASE_PATH em app.env): as sondas falam com as rotas
+# dele dentro do prefixo. O /voice-ws e a rota do agente no Caddy continuam na raiz.
+: > "$FAKE_DIR/calls.log"; out="$(bash "$H" 2>&1)"
+check "sem caminho base, a saúde é pedida na raiz" grep -q "127.0.0.1:3000/api/v1/system/health" "$FAKE_DIR/calls.log"
+printf 'PANEL_BASE_PATH=/voz/\n' >> "$DESKVOICE_DEPLOY_DIR/app.env"
+: > "$FAKE_DIR/calls.log"; out="$(bash "$H" 2>&1)"
+check "com caminho base, a saúde é pedida dentro dele (sem a barra do fim)" grep -q "127.0.0.1:3000/voz/api/v1/system/health" "$FAKE_DIR/calls.log"
+check "... e o login também" grep -q "127.0.0.1:3000/voz/api/v1/auth/login" "$FAKE_DIR/calls.log"
+
 rm "$DESKVOICE_DEPLOY_DIR/app.env"
 out="$(bash "$H" 2>&1)"; equal "sem instalação: sai com erro" 1 "$?"
 contains "sem instalação: manda instalar" "$out" "bash install/install.sh"

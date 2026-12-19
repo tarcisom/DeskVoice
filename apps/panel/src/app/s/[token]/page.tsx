@@ -2,6 +2,7 @@ import { access } from "node:fs/promises";
 import { findLiveShare, recordingPath } from "@deskvoice/core";
 import type { Metadata } from "next";
 import { serverDeps } from "../../../server/context";
+import { panelPath } from "../../../server/base-path";
 import { ShareView } from "./share-view";
 
 // O endereço carrega o token: nada de índice de busca, nem de mandá-lo adiante como referência.
@@ -31,7 +32,7 @@ export default async function SharePage({ params }: { params: Promise<{ token: s
               endedAt: share.endedAt?.toISOString() ?? null,
               expiresAt: share.expiresAt.toISOString(),
               left: share.maxUses - share.uses,
-              download: `/s/${encodeURIComponent(token)}/audio`,
+              download: panelPath(`/s/${encodeURIComponent(token)}/audio`),
             }
           : null
       }

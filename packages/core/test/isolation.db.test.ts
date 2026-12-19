@@ -41,6 +41,7 @@ const isAppendOnly = (table: string): boolean => Object.hasOwn(APPEND_ONLY_TABLE
 // reprova lista que não bate com as permissões.
 const SYSTEM_WRITTEN_TABLES: Record<string, string> = {
   organization_limits: "limite da administração da instalação (3.4 do R8): a organização lê e não escreve",
+  sso_tickets: "passe de entrada única do serviço integrado: só o sistema emite e consome, a organização só lê",
 };
 const isSystemWritten = (table: string): boolean => Object.hasOwn(SYSTEM_WRITTEN_TABLES, table);
 /** A organização não altera nem apaga as linhas destas, nem as próprias: a permissão recusa. */

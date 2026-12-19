@@ -22,6 +22,7 @@ import {
 } from "@deskvoice/tools/mcp-oauth";
 import { z } from "zod";
 import { ApiError, type ServerDeps, type Session } from "./context";
+import { panelPath } from "./base-path";
 import { lockServers, saveOAuth, storedServer } from "./mcp-servers";
 
 /** Onde os fluxos em andamento ficam, por organização. Chave própria: o PUT genérico não a alcança. */
@@ -30,7 +31,7 @@ export const MCP_OAUTH_PENDING_KEY = "mcp.oauthPending";
 export const MCP_OAUTH_TTL_MS = 10 * 60 * 1000;
 /** Quantos fluxos ficam pendentes ao mesmo tempo; o mais antigo sai. */
 export const MCP_OAUTH_MAX_PENDING = 5;
-/** O caminho público do callback, montado sobre `publicUrl`. */
+/** O caminho público do callback, montado sobre `publicUrl` (com o caminho base do painel, se houver). */
 export const MCP_OAUTH_CALLBACK_PATH = "/api/v1/mcp-oauth/callback";
 /** As recusas locais da descoberta (`McpOAuthError.code`): cada uma volta com o próprio código, e a tela tem a frase dela. */
 const DISCOVERY_REFUSALS = new Set(["resource_mismatch", "issuer_mismatch", "resource_metadata_origin"]);
@@ -230,4 +231,4 @@ export async function finishOAuth(deps: ServerDeps, session: Session, input: { c
 }
 
 /** A chave do teste de fumaça: o caminho público que a tela usa. */
-export const MCP_OAUTH_CALLBACK_URL = (publicUrl: string): string => `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`;
+export const MCP_OAUTH_CALLBACK_URL = (publicUrl: string): string => `${publicUrl}${panelPath(MCP_OAUTH_CALLBACK_PATH)}`;

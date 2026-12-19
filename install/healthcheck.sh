@@ -46,7 +46,7 @@ for(const k of [$2]){const p=d[k]||{};const old=r.ok&&j&&!p.status;console.log(k
 }).catch(e=>{console.log('unreachable|fail|'+String(e.message).replace(/[\\n|]/g,' '))})
 JS
 }
-# Pede ao Caddy, de dentro da rede, o painel e o /voice-ws. Devolve `panel|<HTTP>` e
+# Pede ao Caddy, de dentro da rede, o painel (sob o caminho base, se houver) e o /voice-ws. Devolve `panel|<HTTP>` e
 # `voice|<HTTP>`; em erro de conexão, `erro <motivo>` no lugar do número. O serviço de voz
 # responde 426 a quem chega sem WebSocket: é a prova de que o caminho vai até ele.
 # Devolve também `agent|<HTTP>|<bytes do corpo>` para a rota do agente de atualização: quem a
@@ -58,7 +58,7 @@ entry_probe_js() {
 const m=require('$1');
 const hit=(p,size)=>new Promise(done=>{const q=m.request({host:'caddy',port:$2,path:p,servername:'$3',headers:{Host:'$3'},rejectUnauthorized:false,timeout:8000},r=>{let n=0;r.on('data',d=>n+=d.length).on('end',()=>done(r.statusCode+(size?'|'+n:'')))});
 q.on('timeout',()=>q.destroy(new Error('sem resposta em 8s')));q.on('error',e=>done('erro '+String(e.code||e.message).replace(/[\\n|]/g,' ')));q.end()});
-(async()=>{console.log('panel|'+await hit('/api/v1/system/health'));console.log('voice|'+await hit('/voice-ws'));console.log('agent|'+await hit('/api/v1/system/agent',1))})();
+(async()=>{console.log('panel|'+await hit('$(panel_base)/api/v1/system/health'));console.log('voice|'+await hit('/voice-ws'));console.log('agent|'+await hit('/api/v1/system/agent',1))})();
 JS
 }
 label() { case "$1" in ok) echo ok ;; warn) echo aviso ;; *) echo falha ;; esac; }
@@ -130,7 +130,7 @@ fi
 #    de voz). A rota responde essas linhas sem sessão. ──
 panel_lines=""
 if running panel; then
-  panel_lines="$(dc exec -T panel node -e "$(probe_js http://127.0.0.1:3000/api/v1/system/health "'panel','database','routines','trunk','engine'")" 2>/dev/null || true)"
+  panel_lines="$(dc exec -T panel node -e "$(probe_js "http://127.0.0.1:3000$(panel_base)/api/v1/system/health" "'panel','database','routines','trunk','engine'")" 2>/dev/null || true)"
 fi
 piece() { printf '%s\n' "$panel_lines" | awk -F'|' -v k="$1" -v f="$2" '$1 == k { print $f; exit }'; }
 # Uma linha que quem sabe é o painel. Sem resposta dele, aviso: a linha "Painel" já acusa a falha.
@@ -162,7 +162,7 @@ login_js() {
   cat <<JS
 const t=require('crypto').randomUUID();
 const b=JSON.stringify({email:'saude-'+t+'@invalid',password:t});
-fetch('http://127.0.0.1:3000/api/v1/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:b,signal:AbortSignal.timeout(8000)})
+fetch('http://127.0.0.1:3000$(panel_base)/api/v1/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:b,signal:AbortSignal.timeout(8000)})
  .then(r=>console.log('login|'+r.status))
  .catch(e=>console.log('login|0|'+String(e.message)));
 JS

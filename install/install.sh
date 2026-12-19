@@ -628,7 +628,7 @@ if have curl; then
     # público). Não é instalação quebrada: confere se o Caddy responde na porta 80 DESTA máquina
     # (com domínio ele redireciona para o HTTPS; qualquer resposta serve) e segue, sem dar o
     # endereço como certo. Só a porta local sem resposta é defeito de verdade.
-    local_reach="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "Host: $domain" "http://127.0.0.1/api/v1/system/health" 2>/dev/null || true)"
+    local_reach="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "Host: $domain" "http://127.0.0.1$(panel_base)/api/v1/system/health" 2>/dev/null || true)"
     case "$local_reach" in
       ""|000) unset owner_password
         die "Tudo foi instalado e as peças respondem, mas o Caddy do DeskVoice não responde nem na porta 80 desta máquina (e $announced_url não abriu; resposta: ${reach:-nenhuma}). Por isso não digo que está pronto, e o login não foi testado." "Veja o que o Caddy diz: docker compose -f deploy/docker-compose.yml logs --tail 50 caddy  — confira com bash install/healthcheck.sh e rode o instalador de novo (nada se perde)." ;;

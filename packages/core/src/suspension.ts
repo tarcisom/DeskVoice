@@ -28,6 +28,16 @@ export async function organizationSuspended(q: OrgQuery): Promise<boolean> {
 // tipos que continuam rodando, `$2` o motivo. A RLS prende o `update` à organização de `withOrg`.
 const CANCEL_QUEUED_SQL = "update tasks set status = 'canceled', last_error = $2 where status = 'queued' and not (kind = any($1::text[]))";
 
+/**
+ * Cancela as tarefas `queued` canceláveis da organização de `q` (as de fora de
+ * `KEEPS_RUNNING_WHEN_SUSPENDED`), com `last_error = 'organization_suspended'`, e devolve quantas.
+ * `q` TEM de ser de `withOrg`: quem prende o `update` à organização é a RLS.
+ */
+export function cancelQueuedOnSuspension(q: OrgQuery): Promise<number> {
+  if (q.organizationId === "") return Promise.reject(new Error("cancelQueuedOnSuspension: needs withOrg, not withSystem"));
+  return q.exec(CANCEL_QUEUED_SQL, [KEEPS_RUNNING_WHEN_SUSPENDED, TASK_CANCELED_BY_SUSPENSION]);
+}
+
 export type SuspendOrganizationResult =
   | { ok: true; canceledTasks: number }
   | { ok: false; reason: "invalid_reason" | "own_organization" | "not_found" | "already_suspended" | "last_active_organization" };
@@ -70,7 +80,7 @@ export async function suspendOrganization(
     if (!others || others.n === 0) return { ok: false, reason: "last_active_organization" };
 
     await q.exec("update organizations set suspended_at = $2, suspended_reason = $3 where id = $1", [input.organizationId, now, reason]);
-    const canceledTasks = await q.exec(CANCEL_QUEUED_SQL, [KEEPS_RUNNING_WHEN_SUSPENDED, TASK_CANCELED_BY_SUSPENSION]);
+    const canceledTasks = await cancelQueuedOnSuspension(q);
     // Sem `actor_user_id`: quem suspende é a administração da instalação, que pode não ter vínculo aqui.
     await recordOrgEvent(q, "organization_suspended", { reason, canceled_tasks: canceledTasks }, now);
     await withSystem(db, (system) =>
@@ -103,7 +113,7 @@ export async function reactivateOrganization(db: Db, input: { organizationId: st
     if (current.deleting) return { ok: false, reason: "deleting" };
     if (!current.suspended) return { ok: false, reason: "not_suspended" };
     // Cancela antes de reativar: entre as duas linhas, a fila ainda vê a organização suspensa.
-    const canceledTasks = await q.exec(CANCEL_QUEUED_SQL, [KEEPS_RUNNING_WHEN_SUSPENDED, TASK_CANCELED_BY_SUSPENSION]);
+    const canceledTasks = await cancelQueuedOnSuspension(q);
     await q.exec("update organizations set suspended_at = null, suspended_reason = null where id = $1", [input.organizationId]);
     await recordOrgEvent(q, "organization_reactivated", { canceled_tasks: canceledTasks }, now);
     await withSystem(db, (system) =>

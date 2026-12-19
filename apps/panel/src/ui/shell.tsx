@@ -17,6 +17,7 @@ import ptBR from "../i18n/pt-BR/common";
 import { useDict, useLocale } from "../i18n/provider";
 import { api, useApi } from "./api";
 import { APPROVALS_CHANGED, ApprovalCard, isWaiting } from "./approval";
+import { withBase } from "./base-path";
 import { formatDateTime } from "./format";
 import { useLive, useNow } from "./live";
 import { MeContext, updatePath, useMe, useOrganizationChoices, type Membership } from "./me";
@@ -233,7 +234,7 @@ function OrganizationSwitch({ choices }: { choices: Membership[] }) {
         setBusy(true);
         const section = `/${pathname.split("/")[1] ?? ""}`;
         void api("/auth/switch", { body: { organizationId: event.target.value } }).then(
-          () => window.location.assign(section === "/" ? "/calls" : section),
+          () => window.location.assign(withBase(section === "/" ? "/calls" : section)),
           () => window.location.reload(),
         );
       }}
@@ -349,7 +350,7 @@ export function Shell({ me, theme, children }: { me: Me; theme: Theme; children:
         aria-label={t.actions.signOut}
         title={t.actions.signOut}
         className="grid size-8 cursor-pointer place-items-center rounded-xs text-muted hover:bg-sunken hover:text-ink"
-        onClick={() => void api("/auth/logout", { method: "POST" }).finally(() => window.location.assign("/login"))}
+        onClick={() => void api("/auth/logout", { method: "POST" }).finally(() => window.location.assign(withBase("/login")))}
       >
         <SignOut size={18} weight="duotone" aria-hidden />
       </button>

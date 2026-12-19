@@ -193,8 +193,12 @@ jobs:
           target: panel
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ steps.image.outputs.panel_repo }},push-by-digest=true,name-canonical=true,push=true
+          # Versão `X.Y.Z-au.N`: o painel do Atendimento Único, publicado sob /voz e embutível pelo
+          # mesmo site (os dois valores só valem no build do Next). Qualquer outra versão: na raiz.
           build-args: |
             APP_VERSION=${{ needs.probe.outputs.version }}
+            PANEL_BASE_PATH=${{ contains(needs.probe.outputs.version, '-au.') && '/voz' || '' }}
+            PANEL_FRAME_ANCESTORS=${{ contains(needs.probe.outputs.version, '-au.') && 'self' || '' }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ needs.probe.outputs.version }}

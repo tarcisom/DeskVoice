@@ -12,6 +12,7 @@ import ptBR from "../../../i18n/pt-BR/invite";
 import ptBRTeam from "../../../i18n/pt-BR/team";
 import { useDict } from "../../../i18n/provider";
 import { ApiFailure, api } from "../../../ui/api";
+import { withBase } from "../../../ui/base-path";
 import { useErrorText } from "../../../ui/errors";
 import { Button, Field, Notice, Skeleton, TextInput } from "../../../ui/kit";
 import { LocaleSelect } from "../../../ui/shell";
@@ -59,7 +60,7 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
     setError("");
     try {
       await api(`/invites/${encodeURIComponent(token)}/accept`, { body: { name, password: form.get("password") } });
-      window.location.assign("/calls");
+      window.location.assign(withBase("/calls"));
     } catch (failure) {
       // O convite deixou de valer no meio do caminho: a tela vira a explicação única.
       if (failure instanceof ApiFailure && failure.code === "invite_invalid") setProblem(failure);

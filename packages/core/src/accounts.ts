@@ -217,13 +217,15 @@ export function listMemberships(db: Db, accountId: string): Promise<Membership[]
  * cookie não muda. Grava `last_organization_id`, para o próximo login voltar para lá.
  *
  * Devolve `false`, sem mudar nada, quando a organização não existe, quando a conta não tem vínculo
- * nela, quando o vínculo está desativado ou não é `member`, e quando a sessão não é desta conta:
- * para quem chama, as quatro são o mesmo "não encontrado".
+ * nela, quando o vínculo está desativado ou não é `member`, quando a sessão não é desta conta e
+ * quando a conta é de passe (`sso:`): para quem chama, as cinco são o mesmo "não encontrado".
  */
 export function switchOrganization(db: Db, sessionId: string, accountId: string, organizationId: string): Promise<boolean> {
   return withSystem(db, async (q) => {
+    // A conta de passe (`sso:`, `sso-tickets.ts`) nunca troca: o serviço integrado decide a organização.
     const target = await q.one<{ id: string }>(
-      "select id from users where account_id = $1 and organization_id = $2 and kind = 'member' and disabled_at is null",
+      `select u.id from users u join accounts a on a.id = u.account_id
+        where u.account_id = $1 and u.organization_id = $2 and u.kind = 'member' and u.disabled_at is null and a.password_hash not like 'sso:%'`,
       [accountId, organizationId],
     );
     if (!target) return false;
@@ -236,6 +238,21 @@ export function switchOrganization(db: Db, sessionId: string, accountId: string,
     if (moved !== 1) return false;
     await q.exec("update accounts set last_organization_id = $2 where id = $1", [accountId, organizationId]);
     return true;
+  });
+}
+
+/**
+ * Grava `last_organization_id` da conta do vínculo `userId`, para o próximo login voltar para a
+ * organização `organizationId`. Só grava se o vínculo é mesmo dessa organização. Devolve `false`, sem
+ * mudar nada, quando não é. Quem abre a sessão por fora do login (a entrada por passe) chama isto.
+ */
+export function rememberOrganization(db: Db, userId: string, organizationId: string): Promise<boolean> {
+  return withSystem(db, async (q) => {
+    const changed = await q.exec(
+      "update accounts a set last_organization_id = u.organization_id from users u where u.id = $1 and u.organization_id = $2 and u.account_id = a.id",
+      [userId, organizationId],
+    );
+    return changed === 1;
   });
 }
 
