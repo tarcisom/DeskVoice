@@ -13,7 +13,11 @@ import { POST as createOrganization } from "./service/organizations/route";
 const panel = startPanel();
 // O dono do schema, só para devolver a instalação ao começo em volta do teste da fundadora.
 const { app: spare, owner } = openTestDbs();
+// As empresas criadas pelas rotas saem no fim: o banco é compartilhado e outros arquivos exigem que
+// nenhuma fique em exclusão.
+const created: string[] = [];
 afterAll(async () => {
+  await owner.pool.query("delete from organizations where id = any($1::uuid[])", [created.splice(0)]);
   await spare.close();
   await owner.close();
   await panel.close();
@@ -23,8 +27,12 @@ type Handler = Parameters<typeof call>[0];
 const AUTH = { authorization: `Bearer ${SERVICE_TOKEN}` };
 const UNKNOWN = "00000000-0000-4000-8000-000000000000";
 
-const send = (handler: Handler, method: string, options: { id?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<Result> =>
-  call(handler, { method, headers: options.headers ?? AUTH, ...(options.id !== undefined && { params: { id: options.id } }), ...(options.body !== undefined && { body: options.body }) });
+const send = async (handler: Handler, method: string, options: { id?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<Result> => {
+  const result = await call(handler, { method, headers: options.headers ?? AUTH, ...(options.id !== undefined && { params: { id: options.id } }), ...(options.body !== undefined && { body: options.body }) });
+  const organizationId = (result.data as { organizationId?: unknown } | undefined)?.organizationId;
+  if (result.status === 201 && typeof organizationId === "string") created.push(organizationId);
+  return result;
+};
 const refusal = (result: Result): [number, string | undefined] => [result.status, result.code];
 
 const create = async (name = "Empresa do AU", crmToken = "dsk_a_b_token"): Promise<string> => {

@@ -14,12 +14,19 @@ const key = randomBytes(32);
 const later = (ms: number) => new Date(now.getTime() + ms);
 const email = (who: string) => `${who}-${randomUUID()}@exemplo.com`;
 
+// As empresas criadas saem no fim: o banco é compartilhado e outros arquivos exigem que nenhuma fique em exclusão.
+const created: string[] = [];
 afterAll(async () => {
+  await owner.pool.query("delete from organizations where id = any($1::uuid[])", [created.splice(0)]);
   await app.close();
   await owner.close();
 });
 
-const create = async () => (await createServiceOrganization(app, { name: "E", crmUrl: "http://app:3000", crmToken: "dsk_a_b" }, key, now)).organizationId;
+const create = async () => {
+  const { organizationId } = await createServiceOrganization(app, { name: "E", crmUrl: "http://app:3000", crmToken: "dsk_a_b" }, key, now);
+  created.push(organizationId);
+  return organizationId;
+};
 const ticketRow = async (ticket: string) =>
   (await owner.pool.query<{ token_hash: string; consumed_at: Date | null; expires_at: Date }>("select token_hash, consumed_at, expires_at from sso_tickets where token_hash = $1", [hashToken(ticket)]))
     .rows[0];

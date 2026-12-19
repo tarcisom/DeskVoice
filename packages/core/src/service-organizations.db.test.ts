@@ -20,13 +20,22 @@ const key = randomBytes(32);
 beforeEach(async () => {
   await owner.pool.query("delete from tasks where run_at < '2002-01-01'");
 });
+// As empresas que os testes criam (e as lápides que deixam) saem no fim: o banco é compartilhado e
+// outros arquivos exigem que nenhuma empresa fique em exclusão.
+const created: string[] = [];
+const track = async (made: Promise<{ organizationId: string }>) => {
+  const result = await made;
+  created.push(result.organizationId);
+  return result;
+};
 afterAll(async () => {
   await owner.pool.query("delete from tasks where run_at < '2002-01-01'");
+  await owner.pool.query("delete from organizations where id = any($1::uuid[])", [created.splice(0)]);
   await app.close();
   await owner.close();
 });
 
-const create = (name: string, crmToken = "dsk_x_y") => createServiceOrganization(app, { name, crmUrl: "http://app:3000", crmToken }, key, now);
+const create = (name: string, crmToken = "dsk_x_y") => track(createServiceOrganization(app, { name, crmUrl: "http://app:3000", crmToken }, key, now));
 const settingsOf = async (organizationId: string) =>
   (await owner.pool.query<{ key: string; value: unknown; secret: boolean }>("select key, value, secret from settings where organization_id = $1 order by key", [organizationId])).rows;
 const connectorOf = async (organizationId: string) =>
@@ -177,7 +186,7 @@ describe("empresa criada pelo serviço com id externo", () => {
   // O banco de teste fica entre execuções: cada id externo nasce único.
   const externalId = () => `au-${randomUUID()}`;
   const createWith = (externalIdValue: string | undefined, crmToken = "dsk_x_y", name = "Empresa AU") =>
-    createServiceOrganization(app, { name, crmUrl: "http://app:3000", crmToken, ...(externalIdValue !== undefined && { externalId: externalIdValue }) }, key, now);
+    track(createServiceOrganization(app, { name, crmUrl: "http://app:3000", crmToken, ...(externalIdValue !== undefined && { externalId: externalIdValue }) }, key, now));
   const withExternalId = async (value: string) =>
     (await owner.pool.query<{ id: string }>("select id from organizations where external_id = $1", [value])).rows.map((row) => row.id);
 
