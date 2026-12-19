@@ -217,13 +217,15 @@ export function listMemberships(db: Db, accountId: string): Promise<Membership[]
  * cookie não muda. Grava `last_organization_id`, para o próximo login voltar para lá.
  *
  * Devolve `false`, sem mudar nada, quando a organização não existe, quando a conta não tem vínculo
- * nela, quando o vínculo está desativado ou não é `member`, e quando a sessão não é desta conta:
- * para quem chama, as quatro são o mesmo "não encontrado".
+ * nela, quando o vínculo está desativado ou não é `member`, quando a sessão não é desta conta e
+ * quando a conta é de passe (`sso:`): para quem chama, as cinco são o mesmo "não encontrado".
  */
 export function switchOrganization(db: Db, sessionId: string, accountId: string, organizationId: string): Promise<boolean> {
   return withSystem(db, async (q) => {
+    // A conta de passe (`sso:`, `sso-tickets.ts`) nunca troca: o serviço integrado decide a organização.
     const target = await q.one<{ id: string }>(
-      "select id from users where account_id = $1 and organization_id = $2 and kind = 'member' and disabled_at is null",
+      `select u.id from users u join accounts a on a.id = u.account_id
+        where u.account_id = $1 and u.organization_id = $2 and u.kind = 'member' and u.disabled_at is null and a.password_hash not like 'sso:%'`,
       [accountId, organizationId],
     );
     if (!target) return false;

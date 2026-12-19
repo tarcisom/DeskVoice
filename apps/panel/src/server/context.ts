@@ -25,6 +25,13 @@ export interface Session {
   support: boolean;
   /** O acesso de suporte em que a sessão está (`support_accesses`), ou `null` fora do suporte. */
   supportAccessId: string | null;
+  /**
+   * A sessão foi aberta por passe do serviço integrado (`auth/sso`): a conta é `sso:`, que não entra
+   * por senha nem aceita convite, então toda sessão dela veio de um passe. Ela fica presa à
+   * organização do passe (`auth/switch` recusa, `auth/organizations` lista só ela) e vale no máximo
+   * `SSO_SESSION_HOURS` desde a emissão: quem perde o acesso no serviço fica de fora no próximo passe.
+   */
+  sso: boolean;
 }
 
 /** Quem está numa organização suspensa vê isto, e mais nada (seção 3.3 do desenho do R8). */
@@ -69,6 +76,15 @@ export interface ServerDeps {
 export const SESSION_COOKIE = "dv_session";
 const SESSION_DAYS = 30;
 const SESSION_SECONDS = SESSION_DAYS * 24 * 60 * 60;
+/**
+ * O prazo da sessão aberta por passe. Curto de propósito: o serviço integrado decide quem entra, e
+ * quem ele remove ou rebaixa só deixa de entrar quando a sessão acaba. Não há renovação: o prazo
+ * conta da emissão e nada o estende.
+ */
+export const SSO_SESSION_HOURS = 8;
+const SSO_SESSION_SECONDS = SSO_SESSION_HOURS * 60 * 60;
+/** O hash de senha da conta criada pelo passe (`sso-tickets.ts`), em SQL: a conta só entra por passe. */
+const SSO_ACCOUNT_SQL = (account: string): string => `${account}.password_hash like 'sso:%'`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Em `globalThis` porque o Next carrega rotas e páginas em instâncias separadas do módulo, e o
@@ -167,21 +183,24 @@ export function readCookie(request: Request, name: string): string | undefined {
 }
 
 /** O cookie vale só no caminho do painel: sob `/voz`, o resto do site que o embute não o recebe. */
-export function sessionCookie(token: string, deps: ServerDeps): string {
+export function sessionCookie(token: string, deps: ServerDeps, options: { sso?: boolean } = {}): string {
   const secure = deps.publicUrl.startsWith("https:") ? "; Secure" : "";
-  const maxAge = token === "" ? 0 : SESSION_SECONDS;
+  const maxAge = token === "" ? 0 : options.sso ? SSO_SESSION_SECONDS : SESSION_SECONDS;
   return `${SESSION_COOKIE}=${token}; Path=${basePath() || "/"}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
-/** Cria a sessão e devolve o token em claro; o banco só recebe o hash. */
-export async function createSession(q: OrgQuery, user: { id: string; organizationId: string }, now: Date): Promise<string> {
+/**
+ * Cria a sessão e devolve o token em claro; o banco só recebe o hash. Com `sso`, a sessão vale
+ * `SSO_SESSION_HOURS` em vez de `SESSION_DAYS` (a entrada por passe).
+ */
+export async function createSession(q: OrgQuery, user: { id: string; organizationId: string }, now: Date, options: { sso?: boolean } = {}): Promise<string> {
   const token = randomBytes(32).toString("base64url");
   // A conta da sessão vem do vínculo: o par `organization_id` e `user_id` diz onde ela está agora.
   const created = await q.exec("insert into sessions (organization_id, user_id, account_id, token_hash, expires_at) select $1, $2, account_id, $3, $4 from users where id = $2", [
     user.organizationId,
     user.id,
     hashToken(token),
-    new Date(now.getTime() + SESSION_SECONDS * 1000),
+    new Date(now.getTime() + (options.sso ? SSO_SESSION_SECONDS : SESSION_SECONDS) * 1000),
   ]);
   // Vínculo que a organização não enxerga não ganha sessão: antes, a chave estrangeira recusava.
   if (created !== 1) throw new Error("createSession: the user is not in this organization");
@@ -206,13 +225,17 @@ export async function findSession(deps: ServerDeps, token: string | undefined): 
     q.one<Session & { expired: boolean; allowed: boolean }>(
       `select s.id, s.user_id as "userId", s.organization_id as "organizationId", u.role, u.name, u.email, o.suspended_at is not null as suspended,
               u.kind = 'support' as support, s.support_access_id as "supportAccessId", coalesce(sa.expires_at <= $2, false) as expired,
-              u.kind = 'member' or ${supportAllowedSql("s.account_id")} as allowed
+              u.kind = 'member' or ${supportAllowedSql("s.account_id")} as allowed, ${SSO_ACCOUNT_SQL("a")} as sso
          from sessions s join users u on u.id = s.user_id and u.organization_id = s.organization_id
+         join accounts a on a.id = u.account_id
          join organizations o on o.id = s.organization_id
          left join support_accesses sa on sa.organization_id = s.organization_id and sa.id = s.support_access_id and sa.user_id = s.user_id and sa.ended_at is null
         where s.token_hash = $1 and s.expires_at > $2 and u.disabled_at is null
-          and ((u.kind = 'member' and s.support_access_id is null) or (u.kind = 'support' and sa.id is not null))`,
-      [hashToken(token), now],
+          and ((u.kind = 'member' and s.support_access_id is null) or (u.kind = 'support' and sa.id is not null))
+          and (not ${SSO_ACCOUNT_SQL("a")} or s.expires_at <= $3)`,
+      // A conta de passe com sessão de prazo mais longo que o do passe (aberta antes desse prazo
+      // existir) não vale: ela volta pelo serviço integrado.
+      [hashToken(token), now, new Date(now.getTime() + SSO_SESSION_SECONDS * 1000)],
     ),
   );
   if (!found) return null;
