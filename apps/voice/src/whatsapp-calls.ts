@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_SPOKEN_LANGUAGE,
+  isAdoptedSession,
   organizationGone,
+  organizationOfAdoptedSession,
   organizationSuspended,
   recordCallToDeletedOrganization,
   recordEvent,
@@ -89,14 +91,30 @@ export interface WhatsAppCalls extends WhatsAppCallsHandlers {
   /** Passa a ouvir o WaCalls já (na partida, quando alguma organização pediu o serviço). */
   listen(): void;
   close(): void;
+  /** Quantas sessões têm estado de pareamento guardado aqui. Só as próprias contam: diagnóstico e teste. */
+  knownPairings(): number;
 }
 
 export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: Schedule; log: Logger; answer?: WhatsAppAnswerDeps }): WhatsAppCalls {
   const answering = deps.answer ? createAnswering(options, deps.answer, deps.schedule, deps.log) : null;
-  // Por id de sessão do WaCalls, de toda organização: o SSE é um só para a instalação. Quem lê só
-  // recebe o da própria organização, porque a sessão é achada pelo nome com o id dela.
+  // Por id de sessão do WaCalls, só das sessões PRÓPRIAS desta instalação (`deskvoice_<id>`): o SSE é
+  // um só e traz também o pareamento das sessões de outro sistema (o Atendimento Único), que não são
+  // guardadas aqui. Quem lê só recebe o da própria organização, porque a sessão é achada pelo nome.
   const pairing = new Map<string, Pairing>();
+  // Os ids das sessões próprias, aprendidos pela lista (`ours`) e pela criação.
+  const ownIds = new Set<string>();
+  // O primeiro QR Code sai no SSE antes de a criação devolver o id: enquanto alguma criação está em
+  // curso, o pareamento de id ainda desconhecido espera aqui, e só o da sessão criada fica.
+  let creating = 0;
+  const unclaimed = new Map<string, Pairing>();
   let events: WacallsEvents | null = null;
+
+  const remember = (sessionId: string, value: Pairing | null): void => {
+    const target = ownIds.has(sessionId) ? pairing : creating > 0 ? unclaimed : null;
+    if (!target) return;
+    if (value) target.set(sessionId, value);
+    else target.delete(sessionId);
+  };
 
   // O SSE só abre quando alguém usa a ligação pelo WhatsApp: em instalação sem o serviço, um processo
   // tentando de 30 em 30 segundos falar com um contêiner que não existe só faria barulho no registro.
@@ -105,9 +123,9 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
       options,
       (event) => {
         if (event.type !== "auth-state") return answering?.onEvent(event);
-        if (event.paired) pairing.delete(event.sessionId);
-        else if (event.state === "logged_out") pairing.set(event.sessionId, { qr: null, ended: true });
-        else if (event.qr) pairing.set(event.sessionId, { qr: event.qr, ended: false });
+        if (event.paired) remember(event.sessionId, null);
+        else if (event.state === "logged_out") remember(event.sessionId, { qr: null, ended: true });
+        else if (event.qr) remember(event.sessionId, { qr: event.qr, ended: false });
       },
       deps,
     );
@@ -116,7 +134,9 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
 
   const ours = async (organizationId: string): Promise<WacallsSession[]> => {
     const name = wacallsSessionName(organizationId);
-    return (await wacallsListSessions(options)).filter((session) => session.name === name);
+    const found = (await wacallsListSessions(options)).filter((session) => session.name === name);
+    for (const session of found) ownIds.add(session.id);
+    return found;
   };
 
   function stateOf(sessions: WacallsSession[]): WhatsAppCallsState {
@@ -166,8 +186,18 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
         for (const stale of current) {
           await wacallsDeleteSession(options, stale.id);
           pairing.delete(stale.id);
+          ownIds.delete(stale.id);
         }
-        await wacallsCreateSession(options, wacallsSessionName(organizationId));
+        creating += 1;
+        try {
+          const id = await wacallsCreateSession(options, wacallsSessionName(organizationId));
+          ownIds.add(id);
+          const early = unclaimed.get(id);
+          if (early) pairing.set(id, early);
+        } finally {
+          creating -= 1;
+          if (creating === 0) unclaimed.clear();
+        }
         return stateOf(await ours(organizationId));
       }),
 
@@ -178,6 +208,7 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
           if (isPaired(session)) await wacallsLogoutSession(options, session.id);
           await wacallsDeleteSession(options, session.id);
           pairing.delete(session.id);
+          ownIds.delete(session.id);
         }
         return { session: null };
       }),
@@ -189,6 +220,8 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
     close() {
       events?.stop();
     },
+
+    knownPairings: () => pairing.size,
   };
 }
 
@@ -210,6 +243,13 @@ const NOTICE: Record<Refusal, (from: string, to: string, limit: number) => strin
  */
 export const CALLER_AUDIO_MIN_CONNECTED_MS = 10_000;
 
+/**
+ * Quanto tempo a sessão do WaCalls que não é desta instalação (nem própria, nem adotada por empresa
+ * ativa) fica lembrada: as ligações seguintes dela são ignoradas sem pedir a lista ao WaCalls nem
+ * consultar o banco. Curto, para uma adoção nova passar a valer logo.
+ */
+export const FOREIGN_SESSION_TTL_MS = 15_000;
+
 /** O dono que este processo dá a cada ligação que atende: é por ele que reconhece as suas no `call-list`. */
 const CLIENT_PREFIX = "deskvoice-call-";
 
@@ -224,7 +264,11 @@ interface Live {
  * Atende as ligações recebidas pelo WhatsApp. O agente atende na hora (decisão 4A do desenho).
  *
  * A organização sai do nome da sessão no WaCalls (`deskvoice_<id da organização>`), que só este
- * processo cria, com o token: nada é procurado atravessando organizações. Agente ausente ou
+ * processo cria, com o token. A sessão de OUTRO sistema da mesma instalação (o Atendimento Único)
+ * vale para a organização ATIVA que a adotou pelo nome (`organizationOfAdoptedSession`, a única busca
+ * que atravessa organizações aqui). Qualquer outra sessão é ignorada, sem pedido nenhum ao WaCalls.
+ * A adotada nunca ouve a fala de indisponível nem é despareada: o aparelho é do outro sistema, e a
+ * ligação recusada segue tocando nele. Agente ausente ou
  * desligado, ou teto de recebidas atingido: a chamada fica recusada na linha do tempo, o painel
  * recebe o aviso, e o WaCalls não é tocado. A ligação continua tocando no celular e nos aparelhos
  * de quem trabalha (recusar pelo aparelho vinculado poderia encerrá-la em todos; não medido).
@@ -246,6 +290,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
   // da volta do SSE podem trazer a mesma, e a recusada segue tocando (não sai do retrato). Sai daqui
   // quando some do retrato.
   const seen = new Set<string>();
+  // Sessão de outro sistema → até quando (relógio monotônico) ela vale como "não é nossa".
+  const foreign = new Map<string, number>();
+  const notOurs = (wacallsSession: string): false => {
+    log("debug", "WhatsApp call on a session that is not ours; not answering", { wacallsSession });
+    return false;
+  };
 
   function admit(event: { sessionId: string; id: string; peer: string; peerPhone?: string }): void {
     if (seen.has(event.id)) return;
@@ -316,6 +366,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
     log("info", "WhatsApp call to a deleted organization: playing the unavailable notice", { organizationId, reference });
     const unpair = async (): Promise<void> => {
       try {
+        // Defesa: a sessão adotada é do outro sistema, e nunca é despareada por aqui (o nome próprio
+        // exato e a recusa do banco já a deixam de fora; isto cobre um banco mexido à mão).
+        if (await isAdoptedSession(db, session.name)) {
+          log("error", "refusing to unpair an adopted WhatsApp calls session", { organizationId });
+          return;
+        }
         // Nesta ordem: sair com a sessão pareada é o que tira o aparelho do celular.
         if (isPaired(session)) await wacallsLogoutSession(options, session.id);
         await wacallsDeleteSession(options, session.id);
@@ -359,12 +415,22 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
 
   /** Resolve `true` quando a conversa começou: dali em diante, quem tira a ligação de `live` é o fim dela. */
   async function take(event: { sessionId: string; id: string; peer: string; peerPhone?: string }, entry: Live): Promise<boolean> {
+    const until = foreign.get(event.sessionId);
+    if (until !== undefined && until > deps.now()) return notOurs(event.sessionId);
     const session = (await wacallsListSessions(options)).find((candidate) => candidate.id === event.sessionId);
-    const organizationId = organizationOfSession(session?.name);
+    const own = organizationOfSession(session?.name);
+    const adopted = own || !session?.name ? null : await organizationOfAdoptedSession(db, session.name);
+    const organizationId = own ?? adopted;
+    if (!organizationId) {
+      const now = deps.now();
+      for (const [id, expires] of foreign) if (expires <= now) foreign.delete(id);
+      foreign.set(event.sessionId, now + FOREIGN_SESSION_TTL_MS);
+      return notOurs(event.sessionId);
+    }
     // O número conectado é o destino: é por ele que a ligação conta no teto das recebidas.
     const to = phoneOfJid(session?.jid);
-    if (!organizationId || !to) {
-      log("error", "WhatsApp call on a session this installation did not create, or without its number; not answering", { wacallsSession: event.sessionId });
+    if (!to) {
+      log("error", "WhatsApp call on a session without its number; not answering", { wacallsSession: event.sessionId });
       return false;
     }
     // Com o número oculto (`@lid`), vale o telefone que a oferta informa. O WhatsApp não o confirma,
@@ -374,7 +440,9 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
 
     // A organização já foi apagada, e a sessão dela ainda tocou (o WaCalls voltou depois de a
     // exclusão seguir sem ele, ou uma corrida). Antes de qualquer `withOrg`: a chave de `calls` cairia.
-    if (session && (await organizationGone(db, organizationId))) return answerDeleted(event, entry, organizationId, session);
+    // Só a sessão própria tem este caminho (fala de indisponível e despareio). A adotada nunca é
+    // despareada aqui: o aparelho é do outro sistema.
+    if (own && session && (await organizationGone(db, organizationId))) return answerDeleted(event, entry, organizationId, session);
 
     const outcome = await withOrg(db, organizationId, async (q) => {
       const chosen = await q.one<{ agent_id: string | null }>("select agent_id from whatsapp_call_sessions");
@@ -421,6 +489,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
       }
       return { callId: call.id, agentId, refusal, unavailable: null, unavailableReason: null };
     });
+    if (outcome.unavailable && adopted) {
+      // A adotada não ouve a fala (a suspensa nem chega aqui, a busca a filtra; isto cobre a corrida e
+      // o teto de gasto): a linha recusada e o aviso do teto já foram gravados, e ela segue tocando.
+      log("info", "adopted WhatsApp call refused; left ringing", { callId: outcome.callId, reason: outcome.unavailableReason });
+      return false;
+    }
     if (outcome.unavailable) {
       const { callId, unavailable } = outcome;
       log("info", "WhatsApp call refused with the unavailable notice", { callId, reason: outcome.unavailableReason, language: unavailable.language });
@@ -460,7 +534,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
         organizationId,
         callId,
         entry.ended ? "caller_hangup" : "whatsapp_answer_failed",
-        entry.ended ? undefined : `Uma ligação pelo WhatsApp de ${from ?? "um número que o WhatsApp não informou"} não pôde ser atendida pelo agente: ${detail}. Ela continuou tocando no celular. Confira a linha Ligação pelo WhatsApp em Saúde.`,
+        entry.ended
+          ? undefined
+          : adopted
+            ? // A sessão é do outro sistema: a Saúde daqui não a mostra, e quem cuida da ligação é ele.
+              `Uma ligação pelo WhatsApp de ${from ?? "um número que o WhatsApp não informou"} não pôde ser atendida pelo agente: ${detail}. Ela ficou com o sistema integrado, que conectou o número.`
+            : `Uma ligação pelo WhatsApp de ${from ?? "um número que o WhatsApp não informou"} não pôde ser atendida pelo agente: ${detail}. Ela continuou tocando no celular. Confira a linha Ligação pelo WhatsApp em Saúde.`,
       );
       return false;
     }

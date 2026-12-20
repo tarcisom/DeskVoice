@@ -3,6 +3,7 @@ import type { WhatsAppCallsDictionary } from "../pt-BR/whatsapp-calls";
 const whatsappCalls: WhatsAppCallsDictionary = {
   title: "WhatsApp calls",
   lead: "Connect the company number by reading a QR code, as one more WhatsApp device. The chosen agent answers right away whoever calls that number on WhatsApp.",
+  adopted: "The number is connected by the integrated system. Here you choose the agent that answers its calls.",
   howItWorks:
     "The agent answers as soon as the call arrives, with the same recording notice and the same cost and duration limits as calls through the carrier, and the call counts toward the same limit of incoming calls at the same time. This channel has no transfer to a person: when someone asks to talk to the team, the agent offers to take a message.",
   answeredBy: "Answered by",

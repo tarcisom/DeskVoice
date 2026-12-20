@@ -398,3 +398,32 @@ describe("when something does not answer", () => {
     }
   });
 });
+
+// A sessão do WaCalls de outro sistema da mesma instalação, adotada pela organização pelo serviço
+// integrado (docs/plans/2026-12-20-whatsapp-adotado.md): o número é conectado lá, e aqui só se escolhe
+// o agente.
+describe("a session adopted from the integrated system", () => {
+  const adopt = (org: string, name: string) =>
+    withOrg(panel.app, org, (q) => q.exec("insert into whatsapp_call_adoptions (organization_id, session_name, adopted_at) values ($1, $2, $3)", [org, name, NOW]));
+
+  it("shows the adopted session, refuses to connect over it without reaching WaCalls, and still lets the agent be chosen", async () => {
+    const { org, owner } = await upOrg("calls adopted");
+    const name = `org_${org.replaceAll("-", "")}`;
+    await adopt(org, name);
+    wacalls.requests.length = 0;
+
+    expect(await state(owner.cookie)).toMatchObject({ adoptedSessionName: name, status: "disconnected", qr: null });
+    expect(refusal(await start(owner.cookie))).toEqual([409, "whatsapp_calls_adopted"]);
+    expect(wacalls.requests.filter((request) => request.method === "POST" && request.path === "/api/sessions")).toEqual([]);
+    expect(wacalls.byName(`deskvoice_${org}`)).toBeUndefined();
+
+    const agentId = await insert(panel.app, org, "insert into agents (organization_id, name, engine) values ($1, 'Recepção', 'simulated') returning id", [org]);
+    const chosen = await call(choose, { method: "PATCH", cookie: owner.cookie, body: { agentId } });
+    expect([chosen.status, chosen.data]).toEqual([200, expect.objectContaining({ agentId, adoptedSessionName: name })]);
+  });
+
+  it("without an adoption, the view says so", async () => {
+    const { owner } = await bareOrg("calls not adopted");
+    expect(await state(owner.cookie)).toMatchObject({ adoptedSessionName: null });
+  });
+});

@@ -216,4 +216,22 @@ describe("unpairDeletingOrganizations", { timeout: 30_000 }, () => {
     await run();
     expect(wacalls.requests).toEqual([]);
   });
+
+  it("D11: the session another system paired and a tombstoned organization adopted is never logged out nor deleted", async () => {
+    // A organização que adotou a sessão do outro sistema (o Atendimento Único) e foi para a exclusão
+    // com a adoção ainda gravada (por SQL), ao lado de uma com sessão própria, para a volta rodar.
+    const adopter = await createOrganization(app, "adoção D11");
+    created.push(adopter);
+    await sql("update organizations set suspended_at = $2, suspended_reason = 'teste da adoção', deleting_at = $2, deleting_reason = 'teste da adoção' where id = $1", [adopter, now]);
+    await sql("insert into whatsapp_call_sessions (organization_id, session_name) values ($1, $2)", [adopter, wacallsSessionName(adopter)]);
+    const name = `org_${adopter.replaceAll("-", "")}`;
+    await sql("insert into whatsapp_call_adoptions (organization_id, session_name, adopted_at) values ($1, $2, $3)", [adopter, name, now]);
+    const foreign = wacalls.paired(name);
+    const own = await organization("adoção D11 própria", { tombstone: true, session: "paired" });
+
+    await run();
+    expect(sessionCalls(own.sessionId)).toEqual(["POST logout", "DELETE session"]);
+    expect(sessionCalls(foreign.id)).toEqual([]);
+    expect(wacalls.sessions.has(foreign.id)).toBe(true);
+  });
 });

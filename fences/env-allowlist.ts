@@ -29,6 +29,9 @@ export const ENV_ALLOWLIST: Record<string, "generated" | "default"> = {
   // Token com que o processo de voz fala com o WaCalls (ligação pelo WhatsApp). Fica em `deploy/.env`,
   // e o Compose o entrega só à voz e ao `wacalls`; o painel nunca o recebe.
   WACALLS_API_TOKEN: "generated",
+  // Endereço do WaCalls para o processo de voz (padrão `http://wacalls:8080`, o da rede do Compose).
+  // Troca quando o WaCalls é de outro sistema da mesma instalação; só aceita origem http(s) limpa.
+  WACALLS_URL: "default",
   // Segredo com que o serviço integrado (o Atendimento Único) chama as rotas `service/**` do painel.
   // Fica em `deploy/app.env`, gerado por `install/_common.sh`; sem ele, essas rotas respondem 503.
   SERVICE_TOKEN: "generated",

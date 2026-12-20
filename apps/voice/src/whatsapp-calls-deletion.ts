@@ -1,4 +1,4 @@
-import { withSystem, type Db } from "@deskvoice/core";
+import { isAdoptedSession, withSystem, type Db } from "@deskvoice/core";
 import { messageOf, type Logger } from "./log";
 import { WacallsError, isPaired, wacallsDeleteSession, wacallsListSessions, wacallsLogoutSession, wacallsSessionName, type WacallsOptions } from "./wacalls-client";
 
@@ -84,6 +84,12 @@ export async function unpairDeletingOrganizations({ db, options, log, now }: Unp
     try {
       const name = wacallsSessionName(organizationId);
       for (const session of (await listed).filter((candidate) => candidate.name === name)) {
+        // Defesa: a sessão adotada é do outro sistema e nunca sai daqui (o nome próprio exato e a recusa
+        // do banco já a deixam de fora; isto cobre um banco mexido à mão).
+        if (await isAdoptedSession(db, session.name)) {
+          log("error", "refusing to unpair an adopted WhatsApp calls session", { organizationId });
+          continue;
+        }
         // Nesta ordem: sair com a sessão pareada é o que tira o aparelho do celular.
         if (isPaired(session)) await wacallsLogoutSession(options, session.id);
         await wacallsDeleteSession(options, session.id);

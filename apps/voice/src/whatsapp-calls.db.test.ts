@@ -1,7 +1,8 @@
 // A ligação recebida pelo WhatsApp, de ponta a ponta no processo de voz: um WaCalls falso (HTTP, SSE
 // e um par WebRTC de verdade no papel do dele, com o canal `pcm` a 16 kHz), o motor nas mãos do
 // teste e o banco real.
-import { encryptSecret, INBOUND_LIMIT_SETTING, whatsappCallsWanted, withSystem } from "@deskvoice/core";
+import { randomUUID } from "node:crypto";
+import { adoptWhatsAppSession, encryptSecret, INBOUND_LIMIT_SETTING, whatsappCallsWanted, withSystem } from "@deskvoice/core";
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { openTestDbs } from "../../../packages/core/test/helpers";
 import { notificationsOf, putSetting } from "../../../packages/tools/test/helpers";
@@ -677,5 +678,166 @@ describe("ligação pelo WhatsApp: organização excluída", { timeout: 60_000 }
     expect(events[0]).toMatchObject({ organization_id: null, payload: { organization_id: gone.organizationId, channel: "whatsapp" } });
     for (const forbidden of [CALLER.slice(1), CALLER.slice(3), NUMBER.slice(1), NUMBER.slice(3), sessionId, call.id]) expect(events[0]?.text).not.toContain(`"${forbidden}`);
     expect(events[0]?.text.replaceAll(gone.organizationId, "")).not.toMatch(/\d{8,}/);
+  });
+});
+
+// A sessão do WaCalls de outro sistema da mesma instalação (o Atendimento Único), adotada pela
+// organização pelo nome (contrato C2 de docs/plans/2026-12-20-whatsapp-adotado.md). O motor a atende
+// como a própria, e nunca a despareia, nem toca a fala de indisponível nela.
+describe("ligação pelo WhatsApp: sessão adotada de outro sistema", { timeout: 60_000 }, () => {
+  /** Troca a escuta da instalação por uma que guarda o registro, para o teste esperar a decisão. */
+  async function listenWithLog(): Promise<Array<{ level: string; message: string }>> {
+    const logged: Array<{ level: string; message: string }> = [];
+    channel.close();
+    wacalls.dropStreams();
+    channel = createWhatsAppCalls(wacalls.options, {
+      schedule: time.schedule,
+      log: (level, message) => void logged.push({ level, message }),
+      answer: { db: app, clock: harness.clock, now: time.now, session: harness.deps, onSession: (session) => void sessions.push(session), peerConfig: LOOPBACK_PEER },
+    });
+    channel.listen();
+    await waitFor(() => wacalls.streams() >= 1, "the events stream");
+    return logged;
+  }
+  /** Um nome de sessão do outro sistema, único no banco (que fica entre execuções). */
+  const foreignName = (): string => `org_${randomUUID().replaceAll("-", "")}`;
+
+  /** A organização com o agente escolhido e a sessão de outro sistema adotada, pareada no falso. */
+  async function adopted(label: string, options: { agent?: "none" } = {}) {
+    const organizationId = await createOrganization(app, label);
+    const agentId = await createAgent(app, organizationId, { engine: "manual", greeting: "Clínica Bem Viver, bom dia." });
+    await putSetting(app, organizationId, "engine.manual.api_key", encryptSecret("sk-teste", secretKey));
+    // A linha do bloco "Ligação pelo WhatsApp", só com o agente: sem serviço pedido nem sessão própria.
+    await withSystem(app, (q) =>
+      q.exec("insert into whatsapp_call_sessions (organization_id, session_name, agent_id) values ($1, $2, $3)", [organizationId, wacallsSessionName(organizationId), agentId]),
+    );
+    const name = foreignName();
+    await adoptWhatsAppSession(app, organizationId, name, harness.clock.now());
+    if (options.agent === "none") await withSystem(app, (q) => q.exec("delete from agents where id = $1", [agentId]));
+    const session = wacalls.paired(name, NUMBER.slice(1));
+    return { organizationId, agentId, name, session, ring: () => wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`) };
+  }
+  const notOurs = "WhatsApp call on a session that is not ours; not answering";
+  const leftRinging = "adopted WhatsApp call refused; left ringing";
+  /** Nenhum pedido sobre ligações: só a lista de sessões (e o SSE). */
+  const onlyListed = (): string[] => wacalls.requests.filter((request) => request.path !== "/api/events").map((request) => `${request.method} ${request.path}`);
+
+  it("A1: atende a sessão adotada com o agente, com um dono próprio da chamada, e a chamada é do WhatsApp", async () => {
+    const { organizationId, agentId, ring } = await adopted("wa-adopted");
+    const call = ring();
+    const callId = await answeredCall(organizationId);
+    expect(callPaths(call)).toEqual(["POST webrtc", "POST accept"]);
+    expect(call.owner).toBe(`deskvoice-call-${callId}`);
+    expect(await callOf(app, callId)).toMatchObject({ direction: "inbound", channel: "whatsapp", agent_id: agentId, from_e164: CALLER, to_e164: NUMBER, engine: "manual" });
+    wacalls.connectMedia(call);
+  });
+
+  it("A2: a sessão de outro sistema que ninguém adotou é ignorada, sem pedido nenhum sobre a ligação", async () => {
+    const logged = await listenWithLog();
+    const session = wacalls.paired(foreignName(), NUMBER.slice(1));
+    const call = wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => logged.some((entry) => entry.message === notOurs), "the call to be ignored");
+    expect(logged.find((entry) => entry.message === notOurs)?.level).toBe("debug");
+    expect(onlyListed()).toEqual(["GET /api/sessions"]);
+    expect(callPaths(call)).toEqual([]);
+    expect(call.status).toBe("ringing");
+  });
+
+  it("A3: a adotada de organização suspensa é ignorada, sem linha em calls", async () => {
+    const logged = await listenWithLog();
+    const suspended = await adopted("wa-adopted-suspended");
+    await withSystem(app, (q) => q.exec("update organizations set suspended_at = now(), suspended_reason = 'teste da adoção' where id = $1", [suspended.organizationId]));
+    const call = suspended.ring();
+    await waitFor(() => logged.some((entry) => entry.message === notOurs), "the call to be ignored");
+    expect(onlyListed()).toEqual(["GET /api/sessions"]);
+    expect(callPaths(call)).toEqual([]);
+    expect(await callsOf(app, suspended.organizationId)).toEqual([]);
+  });
+
+  it("A4: a adotada no teto de gasto: linha recusada com o motivo, sem atender nem tocar a fala de indisponível", async () => {
+    const logged = await listenWithLog();
+    const capped = await adopted("wa-adopted-cap");
+    await withSystem(app, (q) => q.exec("insert into organization_limits (organization_id, monthly_spend_cap_cents) values ($1, 0)", [capped.organizationId]));
+    const call = capped.ring();
+    await waitFor(() => logged.some((entry) => entry.message === leftRinging), "the call to be left ringing");
+    const [refused] = await callsOf(app, capped.organizationId);
+    expect(refused).toMatchObject({ status: "refused", end_reason: "spend_cap_reached", from_e164: CALLER, to_e164: NUMBER });
+    expect(callPaths(call)).toEqual([]);
+    expect(call.status).toBe("ringing");
+    expect(engine.configs).toEqual([]);
+  });
+
+  it("A5: a adotada cujo agente foi apagado: recusada como no_agent, com o aviso no painel, e segue tocando", async () => {
+    const { organizationId, ring } = await adopted("wa-adopted-no-agent", { agent: "none" });
+    const call = ring();
+    const [refused] = await waitFor(async () => {
+      const rows = (await callsOf(app, organizationId)).filter((row) => row.status === "refused");
+      return rows.length > 0 ? rows : null;
+    }, "the refused call");
+    expect(refused).toMatchObject({ end_reason: "no_agent", from_e164: CALLER, to_e164: NUMBER });
+    expect((await notificationsOf(app, organizationId))[0]?.body).toMatch(/nenhum agente atende esse número/);
+    expect(callPaths(call)).toEqual([]);
+    expect(call.status).toBe("ringing");
+  });
+
+  it("M3: a sessão de outro sistema fica lembrada por pouco tempo: as ligações seguintes nem pedem a lista, e o registro é de depuração", async () => {
+    const logged = await listenWithLog();
+    const session = wacalls.paired(foreignName(), NUMBER.slice(1));
+    const listed = () => wacalls.requests.filter((request) => request.method === "GET" && request.path === "/api/sessions").length;
+    const ignored = () => logged.filter((entry) => entry.message === notOurs);
+    wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => ignored().length >= 1, "the first call to be ignored");
+    wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => ignored().length >= 2, "the second call to be ignored");
+    expect(listed()).toBe(1);
+    // Passado o prazo, a próxima pergunta de novo (uma adoção nova passa a valer).
+    time.advance(30_001);
+    wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => ignored().length >= 3, "the third call to be ignored");
+    expect(listed()).toBe(2);
+    expect(ignored().every((entry) => entry.level === "debug")).toBe(true);
+    expect(onlyListed().filter((line) => line !== "GET /api/sessions")).toEqual([]);
+  });
+
+  it("M2: o WaCalls recusa o atendimento da adotada: o aviso diz que a ligação ficou com o sistema integrado, sem mandar à Saúde", async () => {
+    const { organizationId, ring } = await adopted("wa-adopted-accept-refused");
+    wacalls.state.refuseAccept = true;
+    const call = ring();
+    const [failed] = await waitFor(async () => {
+      const calls = await callsOf(app, organizationId);
+      return calls[0]?.status === "failed" ? calls : null;
+    }, "the failed call");
+    expect(failed).toMatchObject({ end_reason: "whatsapp_answer_failed" });
+    const body = (await notificationsOf(app, organizationId))[0]?.body ?? "";
+    expect(body).toMatch(/não pôde ser atendida pelo agente: .*Ela ficou com o sistema integrado, que conectou o número\.$/);
+    expect(body).not.toMatch(/Saúde|continuou tocando no celular/);
+    expect(callPaths(call)).toEqual(["POST webrtc", "POST accept"]);
+    wacalls.hangUp(call);
+  });
+
+  it("I1: `DeskVoice_<id>` de outro sistema não é sessão própria: a da organização apagada não é despareada, e a da ativa não a atende", async () => {
+    const logged = await listenWithLog();
+    const gone = await createOrganization(app, "wa-case-gone");
+    await withSystem(app, (q) => q.exec("delete from organizations where id = $1", [gone]));
+    const live = await connected("wa-case-live");
+    const foreignGone = wacalls.paired(`DeskVoice_${gone}`, NUMBER.slice(1));
+    const foreignLive = wacalls.paired(`DESKVOICE_${live.organizationId}`, NUMBER.slice(1));
+    const first = wacalls.ring(foreignGone, `${CALLER.slice(1)}@s.whatsapp.net`);
+    const second = wacalls.ring(foreignLive, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => logged.filter((entry) => entry.message === notOurs).length >= 2, "both calls to be ignored");
+    expect(onlyListed().filter((line) => line !== "GET /api/sessions")).toEqual([]);
+    expect([callPaths(first), callPaths(second)]).toEqual([[], []]);
+    expect(wacalls.sessions.has(foreignGone.id)).toBe(true);
+    expect(await callsOf(app, live.organizationId)).toEqual([]);
+  });
+
+  it("A6: a organização com adoção ativa conta como serviço pedido, para o processo ouvir o WaCalls desde a partida", async () => {
+    const before = await withSystem(app, (q) => q.many<{ organization_id: string }>("update whatsapp_call_sessions set service_wanted = false where service_wanted returning organization_id"));
+    try {
+      await adopted("wa-adopted-wanted");
+      expect(await whatsappCallsWanted(app)).toBe(true);
+    } finally {
+      await withSystem(app, (q) => q.exec("update whatsapp_call_sessions set service_wanted = true where organization_id = any($1::uuid[])", [before.map((row) => row.organization_id)]));
+    }
   });
 });

@@ -44,10 +44,18 @@ export async function resolveInboundRoute(db: Db, trunkId: string, dialedE164: s
 }
 
 /**
- * Alguma organização pediu o serviço de ligação pelo WhatsApp. O processo de voz pergunta isto na
- * partida, para ouvir o WaCalls desde já: é por ele que as ligações chegam. Só um sim ou não, sem
- * dado de organização nenhuma.
+ * Alguma organização pediu o serviço de ligação pelo WhatsApp, ou adotou a sessão do WaCalls de outro
+ * sistema da mesma instalação (`whatsapp-adoption.ts`; só a organização ativa conta). O processo de
+ * voz pergunta isto na partida e de minuto em minuto, para ouvir o WaCalls: é por ele que as ligações
+ * chegam. Só um sim ou não, sem dado de organização nenhuma.
  */
 export async function whatsappCallsWanted(db: Db): Promise<boolean> {
-  return withSystem(db, async (q) => (await q.one("select 1 as wanted from whatsapp_call_sessions where service_wanted limit 1")) !== null);
+  return withSystem(
+    db,
+    async (q) =>
+      (await q.one(
+        `select 1 as wanted where exists (select from whatsapp_call_sessions where service_wanted)
+            or exists (select from whatsapp_call_adoptions a join organizations o on o.id = a.organization_id where o.suspended_at is null and o.deleting_at is null)`,
+      )) !== null,
+  );
 }

@@ -143,6 +143,7 @@ const common = {
     whatsapp_calls_service_absent: "O serviço de ligação pelo WhatsApp não está de pé neste servidor. Instale o serviço antes de conectar um número.",
     whatsapp_calls_service_down: "O serviço de ligação pelo WhatsApp deste servidor não respondeu. Tente de novo em instantes; se continuar, rode a checagem de saúde no servidor.",
     whatsapp_calls_connected: "Há um número conectado para a ligação pelo WhatsApp. Desconecte o número antes de remover o serviço.",
+    whatsapp_calls_adopted: "O número desta organização para a ligação pelo WhatsApp é conectado pelo sistema integrado. Não há o que conectar aqui.",
     connector_replace_required: "Já existe um conector de WhatsApp configurado. Confirme a substituição para conectar.",
     invalid_numbers: "Estes números não foram reconhecidos como telefone. Nenhum foi adicionado:",
     number_already_registered: "Este número já está cadastrado.",

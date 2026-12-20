@@ -7,6 +7,7 @@ import { enqueueTask } from "./queue";
 import { FOUNDING_ORGANIZATION_KEY } from "./installation";
 import { decryptSecret } from "./secrets";
 import { createServiceOrganization, reactivateServiceOrganization, requestServiceOrganizationDeletion, suspendServiceOrganization } from "./service-organizations";
+import { readWhatsAppAdoption } from "./whatsapp-adoption";
 import { withOrg } from "./with-org";
 
 // A empresa criada, suspensa, reativada e excluída pelo serviço (o Atendimento Único), sem conta-ator.
@@ -23,7 +24,7 @@ beforeEach(async () => {
 // As empresas que os testes criam (e as lápides que deixam) saem no fim: o banco é compartilhado e
 // outros arquivos exigem que nenhuma empresa fique em exclusão.
 const created: string[] = [];
-const track = async (made: Promise<{ organizationId: string }>) => {
+const track = async <T extends { organizationId: string }>(made: Promise<T>): Promise<T> => {
   const result = await made;
   created.push(result.organizationId);
   return result;
@@ -285,5 +286,31 @@ describe("empresa criada pelo serviço com id externo", () => {
       { external_id: null },
       { external_id: null },
     ]);
+  });
+});
+
+describe("suspender ou excluir pelo serviço solta a sessão adotada do WaCalls", () => {
+  // A adoção gravada direto (a regra de adotar mora em `whatsapp-adoption.db.test.ts`). O nome é único no banco.
+  const adopt = (organizationId: string) =>
+    owner.pool.query("insert into whatsapp_call_adoptions (organization_id, session_name, adopted_at) values ($1, $2, $3)", [
+      organizationId,
+      `org_${randomUUID().replaceAll("-", "")}`,
+      now,
+    ]);
+
+  it("suspender solta, na mesma transação", async () => {
+    const { organizationId } = await create("Com sessão adotada");
+    await adopt(organizationId);
+    expect((await readWhatsAppAdoption(app, organizationId))?.adopted).toBe(true);
+    expect(await withOnlyActive([organizationId], () => suspendServiceOrganization(app, organizationId, now))).toBe("suspended");
+    expect((await readWhatsAppAdoption(app, organizationId))?.adopted).toBe(false);
+  });
+
+  it("pedir a exclusão de uma suspensa com adoção regravada também solta", async () => {
+    const { organizationId } = await create("Suspensa com sessão adotada");
+    await suspendServiceOrganization(app, organizationId, now);
+    await adopt(organizationId);
+    expect(await requestServiceOrganizationDeletion(app, organizationId, now)).toBe("deleting");
+    expect((await readWhatsAppAdoption(app, organizationId))?.adopted).toBe(false);
   });
 });

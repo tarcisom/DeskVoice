@@ -1,6 +1,7 @@
 const whatsappCalls = {
   title: "Ligação pelo WhatsApp",
   lead: "Conecte o número da empresa lendo um QR Code, como mais um aparelho do WhatsApp. O agente escolhido atende na hora quem liga pelo WhatsApp para esse número.",
+  adopted: "O número é conectado pelo sistema integrado. Aqui você escolhe o agente que atende as ligações dele.",
   howItWorks:
     "O agente atende assim que a ligação chega, com o mesmo aviso de gravação e os mesmos limites de custo e de duração das ligações pela operadora, e a ligação conta no mesmo limite de ligações recebidas ao mesmo tempo. Neste canal não há transferência para uma pessoa: quando alguém pede para falar com a equipe, o agente oferece deixar um recado.",
   answeredBy: "Quem atende",

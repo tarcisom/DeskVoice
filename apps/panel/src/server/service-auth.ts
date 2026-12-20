@@ -26,7 +26,7 @@ export function requireServiceToken(request: Request, expected: string | undefin
   if (!timingSafeEqual(digest(got), digest(expected))) throw new ApiError(401, "unauthenticated", "The service token is missing or wrong.");
 }
 
-/** Os erros conhecidos do núcleo (`service-organizations.ts`, `sso-tickets.ts`), cada um com o seu status. */
+/** Os erros conhecidos do núcleo (`service-organizations.ts`, `sso-tickets.ts`, `whatsapp-adoption.ts`), cada um com o seu status. */
 const KNOWN_ERRORS: Record<string, [number, string]> = {
   invalid_name: [400, "The name is empty."],
   invalid_crm_url: [400, "The CRM address must be an http or https URL."],
@@ -38,6 +38,11 @@ const KNOWN_ERRORS: Record<string, [number, string]> = {
   external_id_unavailable: [409, "The external id belongs to an organization the service cannot reach."],
   organization_not_suspended: [409, "Suspend the organization before deleting it."],
   update_request_open: [409, "The organization has an update in progress. Try again later."],
+  // A sessão do WaCalls adotada de outro sistema (`whatsapp-adoption.ts`).
+  invalid_session_name: [400, "The session name must have 1 to 100 letters, digits, _ or -, and must not start with deskvoice_."],
+  whatsapp_agent_not_ready: [409, "Choose an enabled agent for WhatsApp calls in the panel before adopting a session."],
+  session_adopted_elsewhere: [409, "This session is already adopted by another organization."],
+  own_whatsapp_session_exists: [409, "The organization has its own WhatsApp calls session connected. Disconnect it first."],
   // 404 para todas (inexistente, suspensa, em exclusão, fundadora): o serviço não distingue uma da outra.
   organization_unavailable: [404, "The organization does not exist, is suspended or is being deleted."],
 };
