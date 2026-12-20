@@ -13,6 +13,8 @@ export const t0 = new Date("2030-05-10T12:00:00Z");
 export interface FakeContext extends ToolContext {
   said: string[];
   transfers: string[];
+  /** Quantas vezes a ferramenta pediu a transferência para os atendentes do AU. */
+  attendantTransfers: number;
   hangups: number;
   waits: { approvalId: string; timeoutMs: number }[];
   /** Avança o relógio falso. */
@@ -31,10 +33,21 @@ export async function createAgent(app: Db, organizationId: string, transferTo: s
 export async function createFixture(
   app: Db,
   label: string,
-  options: { transferTo?: string; canTransfer?: boolean; onWait?: (approvalId: string, ctx: FakeContext) => Promise<ApprovalOutcome> } = {},
+  options: {
+    transferTo?: string;
+    canTransfer?: boolean;
+    /** O destino gravado no agente (`agents.transfer_target`). */
+    transferTarget?: "e164" | "attendants";
+    /** A telefonia sabe esperar os atendentes (`transferToAttendants`), como a do Asterisk. */
+    attendants?: boolean;
+    onWait?: (approvalId: string, ctx: FakeContext) => Promise<ApprovalOutcome>;
+  } = {},
 ): Promise<FakeContext> {
   const organizationId = await createOrganization(app, label);
   const agentId = await createAgent(app, organizationId, options.transferTo ?? null);
+  if (options.transferTarget) {
+    await withSystem(app, (q) => q.exec("update agents set transfer_target = $2 where id = $1", [agentId, options.transferTarget]));
+  }
   const callId = await createCall(app, organizationId, t0);
   let now = t0;
   const ctx: FakeContext = {
@@ -46,6 +59,7 @@ export async function createFixture(
     clock: { now: () => now },
     said: [],
     transfers: [],
+    attendantTransfers: 0,
     hangups: 0,
     waits: [],
     advance: (ms) => {
@@ -56,6 +70,11 @@ export async function createFixture(
       transfer: async (to) => {
         ctx.transfers.push(to);
       },
+      ...(options.attendants && {
+        transferToAttendants: async () => {
+          ctx.attendantTransfers += 1;
+        },
+      }),
       hangup: async () => {
         ctx.hangups += 1;
       },

@@ -20,7 +20,7 @@
  * Lição do módulo de voz do DeskcommCRM (MIT, mesmo autor; ver CREDITS.md): a mídia nunca passa
  * por bridge + externalMedia. Por isso a transferência é do dialplan, e não uma bridge da ARI.
  */
-import { enqueueTask, recordEvent, withOrg, type Clock, type Db } from "@deskvoice/core";
+import { enqueueTask, openAttendantCall, recordEvent, withOrg, type Clock, type Db } from "@deskvoice/core";
 import { randomUUID } from "node:crypto";
 import { trunkEndpointName, type AriClient } from "./ari";
 import type { AttendantRoom } from "./attendants";
@@ -221,6 +221,18 @@ export class AsteriskCalls {
         current.close();
       },
     };
+    // A transferência da IA para os atendentes (Tarefa 7): o AudioSocket continua aberto (nada de `Dial`)
+    // e a sala toca por ele. Atendida, a ponte segue com a sala depois que a conversa fecha.
+    const room = this.deps.attendants;
+    if (room) {
+      transport.holdForAttendants = async ({ signal }) => {
+        await withOrg(this.deps.db, call.organizationId, (q) => openAttendantCall(q, { callId: call.callId, origin: "ai_transfer" }, this.deps.clock.now()));
+        const outcome = await room.ring({ organizationId: call.organizationId, callId: call.callId, origin: "ai_transfer", leg: transport, signal });
+        if (outcome === "answered") return { returned: false, status: "ANSWER" };
+        if (outcome === "unanswered") return { returned: true, status: "NOANSWER" };
+        return { returned: false, status: CALLER_HANGUP };
+      };
+    }
     return { call, transport };
   }
 

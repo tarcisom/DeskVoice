@@ -205,6 +205,10 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
     ring({ organizationId, callId, origin, leg, signal }) {
       return new Promise<RingOutcome>((resolve) => {
         let settled = false;
+        // O `signal` diz que a espera acabou sem ninguém (a conversa da IA encerrou enquanto tocava). Depois
+        // do desfecho ele não vale mais: a conversa da IA fecha justamente quando a ponte abre (`answered`),
+        // e esse fim não pode derrubar a ponte.
+        const onAbort = (): void => callerLeft(call);
         const call: RoomCall = {
           organizationId,
           callId,
@@ -216,6 +220,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
           settle: (outcome) => {
             if (settled) return;
             settled = true;
+            signal?.removeEventListener("abort", onAbort);
             resolve(outcome);
           },
         };
@@ -223,7 +228,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         // Enquanto toca, o que quem ligou diz não vai a lugar nenhum (nem ao motor, já fechado).
         leg.tapAudio(() => undefined);
         leg.onHangup(() => callerLeft(call));
-        signal?.addEventListener("abort", () => callerLeft(call), { once: true });
+        signal?.addEventListener("abort", onAbort, { once: true });
         startRing(call, leg);
         call.cancelTimer = schedule(() => void unanswered(call), ATTENDANT_RING_TIMEOUT_MS);
         void write(call, "attendants_ringing", async (q) => {

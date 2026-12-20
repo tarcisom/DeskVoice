@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { openTestDbs } from "../../../core/test/helpers";
 import { createFixture, eventsOf, notificationsOf, putWhatsAppConnector, seedCallerHistory, tasksOf, t0 } from "../../test/helpers";
 import { runTool } from "../run-tool";
-import transferToHuman from "./transfer_to_human";
+import transferToHuman, { ATTENDANTS_TARGET } from "./transfer_to_human";
 
 const { app, owner } = openTestDbs();
 afterAll(async () => {
@@ -30,6 +30,30 @@ describe("transfer_to_human", () => {
     expect(await tasksOf(app, ctx.organizationId)).toEqual([
       expect.objectContaining({ kind: "deliver_notification", payload: { notificationId: notifications[0]?.id }, status: "queued", run_at: t0, call_id: ctx.callId }),
     ]);
+  });
+
+  it("destino attendants: pede a sala, grava transfer_started com to 'attendants' e não exige número", async () => {
+    const ctx = await createFixture(app, "transfer atendentes", { transferTarget: "attendants", attendants: true });
+    const result = await runTool(transferToHuman, args, ctx);
+    expect(result.ok).toBe(true);
+    expect(ATTENDANTS_TARGET).toBe("attendants");
+    expect(ctx.attendantTransfers).toBe(1);
+    expect(ctx.transfers).toEqual([]);
+    const started = (await eventsOf(app, ctx.callId)).find((event) => event.kind === "transfer_started");
+    expect(started?.payload).toEqual({ to: "attendants", ...args });
+    const notifications = await notificationsOf(app, ctx.organizationId);
+    expect(notifications.map((notification) => notification.channel)).toEqual(["panel"]);
+    expect(notifications[0]?.body).toContain("atendentes do Atendimento Único");
+  });
+
+  it("destino attendants num canal sem a sala (navegador, WhatsApp): recusa como canal sem transferência", async () => {
+    const ctx = await createFixture(app, "transfer atendentes sem sala", { transferTarget: "attendants", transferTo: "+5531999998888" });
+    const result = await runTool(transferToHuman, args, ctx);
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/não há como transferir/);
+    expect(ctx.transfers).toEqual([]);
+    expect(ctx.attendantTransfers).toBe(0);
+    expect((await eventsOf(app, ctx.callId)).map((event) => event.kind)).toEqual(["tool_called", "tool_result"]);
   });
 
   it("sem destino configurado devolve ok: false dizendo isso, e não transfere nem avisa", async () => {

@@ -18,3 +18,4 @@ export * from "./mcp/servers";
 export * from "./mcp/schema";
 export * from "./mcp/client";
 export * from "./mcp/tool";
+export { ATTENDANTS_TARGET } from "./tools/transfer_to_human";
