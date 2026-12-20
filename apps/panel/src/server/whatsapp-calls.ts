@@ -17,6 +17,11 @@ import { notice, type ConnectionStatus, type Org } from "./whatsapp";
  * organização quer o serviço, o agente do kit o sobe ou remove, e a cada consulta da tela o painel
  * compara o que o WaCalls diz com o último estado gravado; é nessa comparação que "conectou" e
  * "caiu" viram aviso.
+ *
+ * A organização pode ter adotado, pelo serviço integrado, a sessão do WaCalls de outro sistema da mesma
+ * instalação (`whatsapp_call_adoptions`, `packages/core/src/whatsapp-adoption.ts`): o número é
+ * conectado lá. Aqui a tela mostra isso, recusa conectar por cima (`whatsapp_calls_adopted`) e
+ * continua escolhendo o agente que atende.
  */
 export type CallsFailure = "logged_out" | "qr_expired" | "pairing_failed" | "missing";
 
@@ -33,6 +38,8 @@ export interface WhatsAppCallsView extends ServiceView {
   qr: string | null;
   /** O número conectado para mensagens (WhatsApp por QR Code), para a tela dizer quando é o mesmo aparelho. */
   messagesPhone: string | null;
+  /** A sessão do WaCalls de outro sistema que a organização adotou. Nulo: ela não adotou nenhuma. */
+  adoptedSessionName: string | null;
 }
 
 interface Row {
@@ -45,6 +52,7 @@ interface Row {
 export interface CallsStored extends ServiceView {
   row: Row | null;
   messagesPhone: string | null;
+  adoptedSessionName: string | null;
 }
 
 const ROW = `status, failure, phone_e164 as phone, connected_at as "connectedAt", agent_id as "agentId"`;
@@ -67,7 +75,8 @@ type VoiceState = z.infer<typeof voiceState>;
 export async function readCallsStored(q: OrgQuery, now: Date): Promise<CallsStored> {
   const row = await q.one<Row & { wanted: boolean }>(`select ${ROW}, service_wanted as wanted from whatsapp_call_sessions`);
   const messages = await q.one<{ phone: string | null }>("select phone_e164 as phone from whatsapp_sessions where status = 'connected'");
-  return { row, messagesPhone: messages?.phone ?? null, ...(await readServiceView(q, "whatsapp_calls", row?.wanted ?? false, now)) };
+  const adopted = await q.one<{ name: string }>("select session_name as name from whatsapp_call_adoptions");
+  return { row, messagesPhone: messages?.phone ?? null, adoptedSessionName: adopted?.name ?? null, ...(await readServiceView(q, "whatsapp_calls", row?.wanted ?? false, now)) };
 }
 
 const view = (stored: CallsStored, available: boolean, qr: string | null = null): WhatsAppCallsView => ({
@@ -84,6 +93,7 @@ const view = (stored: CallsStored, available: boolean, qr: string | null = null)
   agentId: stored.row?.agentId ?? null,
   qr,
   messagesPhone: stored.messagesPhone,
+  adoptedSessionName: stored.adoptedSessionName,
 });
 
 /** Pede ao processo de voz. A recusa dele vira a frase que a tela sabe dizer; o detalhe fica na mensagem. */
@@ -166,8 +176,9 @@ async function record(q: OrgQuery, now: Date, state: VoiceState): Promise<Row | 
 export async function observeCalls(deps: ServerDeps, org: Org, organizationId: string, options: { withQr: boolean }): Promise<WhatsAppCallsView> {
   const { withQr } = options;
   const stored = await org((q) => readCallsStored(q, deps.clock.now()));
-  // Sem o serviço de pé não há WaCalls, e sem pedido nenhum não existe sessão nele.
-  if (stored.service !== "running" || !stored.row) return view(stored, true);
+  // Sem o serviço de pé não há WaCalls, e sem pedido nenhum não existe sessão nele. A adotada é do
+  // outro sistema: não há sessão própria a consultar.
+  if (stored.service !== "running" || !stored.row || stored.adoptedSessionName) return view(stored, true);
   let state: VoiceState;
   try {
     state = await ask(deps, "state", organizationId);
@@ -188,6 +199,9 @@ export async function observeCalls(deps: ServerDeps, org: Org, organizationId: s
 
 /** Pede ao WaCalls, pelo processo de voz, uma sessão nova: o QR Code chega em seguida. */
 export async function connectCalls(deps: ServerDeps, org: Org, session: Session, stored: CallsStored): Promise<WhatsAppCallsView> {
+  if (stored.adoptedSessionName) {
+    throw new ApiError(409, "whatsapp_calls_adopted", "The WhatsApp number of this organization is connected by the integrated system: there is nothing to connect here.");
+  }
   if (stored.service !== "running") throw new ApiError(409, "whatsapp_calls_service_absent", "The WhatsApp calls service is not running on this server: install it first.");
   const state = await ask(deps, "connect", session.organizationId);
   const now = deps.clock.now();

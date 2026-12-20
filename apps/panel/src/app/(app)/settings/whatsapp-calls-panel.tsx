@@ -24,11 +24,14 @@ interface WhatsAppCallsState extends ServiceData {
   agentId: string | null;
   qr: string | null;
   messagesPhone: string | null;
+  /** A sessão do WaCalls de outro sistema que a organização adotou: o número é conectado lá. */
+  adoptedSessionName: string | null;
 }
 
 /**
  * Ligação pelo WhatsApp: instalar o serviço, conectar o número por QR Code e escolher o agente que
- * atende. Só `owner` e `admin` veem o bloco.
+ * atende. Só `owner` e `admin` veem o bloco. Com a sessão adotada do sistema integrado, o número é
+ * conectado lá: o bloco esconde instalar, conectar e o QR Code, e fica só a escolha do agente.
  */
 export function WhatsAppCallsPanel() {
   const t = useDict(ptBR, en, es);
@@ -54,6 +57,35 @@ export function WhatsAppCallsPanel() {
     });
   };
   const phone = data.phone ? formatPhone(data.phone) : t.thisNumber;
+  const agentChoice = (
+    <>
+      <Field label={t.answeredBy}>
+        <Select value={data.agentId ?? ""} disabled={act.busy} onChange={(event) => run("/whatsapp-calls", { agentId: event.target.value || null }, "PATCH")}>
+          <option value="">{t.nobody}</option>
+          {agents.data?.map((agent) => (
+            <option key={agent.id} value={agent.id}>
+              {agent.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {data.agentId ? null : <Notice tone="warn">{t.noAgent}</Notice>}
+    </>
+  );
+
+  if (data.adoptedSessionName) {
+    return (
+      <Panel title={t.title} description={t.adopted}>
+        <div className="grid gap-4">
+          {state.error ? <Notice tone="fail">{errorText(state.error)}</Notice> : null}
+          <p className="max-w-prose text-muted">{t.howItWorks}</p>
+          {agentChoice}
+          {act.error ? <Notice tone="fail">{act.error}</Notice> : null}
+        </div>
+      </Panel>
+    );
+  }
+
   const risk = (
     <Notice tone="warn">
       <strong>{t.riskTitle}</strong>
@@ -112,17 +144,7 @@ export function WhatsAppCallsPanel() {
               {data.connectedAt ? <p className="text-muted">{fill(t.since, { when: formatDateTime(data.connectedAt, locale) })}</p> : null}
             </div>
             {data.phone && data.phone === data.messagesPhone ? <Notice tone="warn">{t.sameNumber}</Notice> : null}
-            <Field label={t.answeredBy}>
-              <Select value={data.agentId ?? ""} disabled={act.busy} onChange={(event) => run("/whatsapp-calls", { agentId: event.target.value || null }, "PATCH")}>
-                <option value="">{t.nobody}</option>
-                {agents.data?.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            {data.agentId ? null : <Notice tone="warn">{t.noAgent}</Notice>}
+            {agentChoice}
             {confirming === "disconnect" ? (
               <Notice tone="fail">
                 <p>{fill(t.disconnectConfirm, { phone })}</p>

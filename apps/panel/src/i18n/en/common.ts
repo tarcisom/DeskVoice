@@ -142,6 +142,7 @@ const common: CommonDictionary = {
     whatsapp_calls_service_absent: "The WhatsApp calls service is not running on this server. Install the service before connecting a number.",
     whatsapp_calls_service_down: "The WhatsApp calls service of this server did not respond. Try again in a moment; if it continues, run the health check on the server.",
     whatsapp_calls_connected: "A number is connected for WhatsApp calls. Disconnect the number before removing the service.",
+    whatsapp_calls_adopted: "This organization's number for WhatsApp calls is connected by the integrated system. There is nothing to connect here.",
     connector_replace_required: "A WhatsApp connector is already configured. Confirm the replacement to connect.",
     invalid_numbers: "These were not recognized as phone numbers. None was added:",
     number_already_registered: "This number is already registered.",

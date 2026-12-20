@@ -139,6 +139,7 @@ describe("whatsapp calls line: the last answered call without sound from the cal
     agentId,
     qr: null,
     messagesPhone: null,
+    adoptedSessionName: null,
   });
   const lastCallAt = ago(5);
 

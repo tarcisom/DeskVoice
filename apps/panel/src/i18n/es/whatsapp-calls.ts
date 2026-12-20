@@ -3,6 +3,7 @@ import type { WhatsAppCallsDictionary } from "../pt-BR/whatsapp-calls";
 const whatsappCalls: WhatsAppCallsDictionary = {
   title: "Llamadas por WhatsApp",
   lead: "Conecta el número de la empresa leyendo un código QR, como un dispositivo más de WhatsApp. El agente elegido atiende en el acto a quien llama por WhatsApp a ese número.",
+  adopted: "El número lo conecta el sistema integrado. Aquí eliges el agente que atiende sus llamadas.",
   howItWorks:
     "El agente atiende apenas llega la llamada, con el mismo aviso de grabación y los mismos límites de costo y de duración que las llamadas por la operadora, y la llamada cuenta en el mismo límite de llamadas recibidas al mismo tiempo. En este canal no hay transferencia a una persona: cuando alguien pide hablar con el equipo, el agente ofrece dejar un recado.",
   answeredBy: "Quién atiende",
