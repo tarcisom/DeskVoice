@@ -9,6 +9,7 @@ export * from "./to-spec";
 export * from "./net/safe-fetch";
 export * from "./connectors/whatsapp";
 export * from "./connectors/deskcomm-note";
+export * from "./connectors/deskcomm-call-events";
 export * from "./connectors/org-agenda";
 export type { AgendaClient } from "./connectors/agenda";
 export * from "./connectors/waha";
