@@ -17,7 +17,7 @@ import { createRefusedCallsRecorder } from "./inbound-refused";
 import { startIvrSession, type IvrSession } from "./ivr-session";
 import { startInternalApi } from "./internal-api";
 import { messageOf, silentLogger, type Logger } from "./log";
-import { startOutboundCall } from "./outbound";
+import { startOutboundCall, type OutboundInput } from "./outbound";
 import { removePartialRecordings } from "./recording";
 import { closeOrphanCalls, closeOrphanTestRuns } from "./reconcile";
 import { startSimulatedCall } from "./simulate";
@@ -81,6 +81,13 @@ export interface VoiceServer {
   /** Encerra as chamadas em curso de forma limpa e solta portas e escutas. */
   close(): Promise<void>;
 }
+
+const CLAIM_MESSAGES = {
+  already_claimed: "Another attendant already picked up this call.",
+  call_ended: "This call has already ended.",
+  call_not_found: "This call does not exist in this organization, or is not waiting for an attendant.",
+} as const;
+const CALL_NOT_FOUND = { code: "call_not_found", message: "This call does not exist in this organization." } as const;
 
 /** Sobe o processo de voz: AudioSocket, eventos da ARI e a API interna, costurados às conversas. */
 export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServer> {
@@ -315,7 +322,29 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
       },
       // O arquivo é um só para a instalação: aplicar a linha de uma organização regrava todas.
       applyTrunks: () => applyTrunks(trunksDeps),
-      outbound: (input) => startOutboundCall({ db, ari, clock, calls, log }, input),
+      outbound: async (input) => {
+        // O `refine` da API garante `agentId` no modo `ai` e `requestedBy` no modo `attendant`.
+        const call: OutboundInput =
+          input.mode === "attendant" && input.requestedBy
+            ? { organizationId: input.organizationId, toE164: input.toE164, mode: "attendant", requestedBy: input.requestedBy }
+            : { organizationId: input.organizationId, toE164: input.toE164, agentId: input.agentId ?? "", ...(input.requestedBy && { requestedBy: input.requestedBy }) };
+        const started = await startOutboundCall({ db, ari, clock, calls, log }, call);
+        if (!("callId" in started) || !("mode" in call)) return started;
+        // O passe vale já: o navegador ouve `ringing` até atenderem. Se o canal cair antes desta linha
+        // (raro: o originate acabou de voltar), o `gone` não acha a chamada viva e só grava o evento.
+        return { ...started, ...attendants.expectOutbound({ organizationId: call.organizationId, callId: started.callId, userId: call.requestedBy }) };
+      },
+      attendants: {
+        claim: async (input) => {
+          const result = await attendants.claim(input);
+          return "code" in result ? { code: result.code, message: CLAIM_MESSAGES[result.code] } : result;
+        },
+        hangup: async (input) => {
+          const result = await attendants.hangup(input);
+          return "code" in result ? CALL_NOT_FOUND : result;
+        },
+        state: async (input) => (await attendants.state(input)) ?? CALL_NOT_FOUND,
+      },
       web: (input) => webCalls.request(input),
       stopRecording: (input) => stopRecordingOfLiveCall(sessions, input),
       whatsappCalls,

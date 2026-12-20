@@ -26,6 +26,11 @@ async function api(token: string | undefined, overrides: Partial<InternalApiHand
       connect: async (input) => (calls.push(["whatsappCalls.connect", input]), { code: "wacalls_unreachable", message: "down" }),
       disconnect: async (input) => (calls.push(["whatsappCalls.disconnect", input]), { session: null }),
     },
+    attendants: {
+      claim: async (input) => (calls.push(["attendants.claim", input]), { ticket: "tk", expiresInSeconds: 60 }),
+      hangup: async (input) => (calls.push(["attendants.hangup", input]), { ok: true as const }),
+      state: async (input) => (calls.push(["attendants.state", input]), { callId: input.callId, status: "connected" as const, claimedBy: "u-1", endedReason: null }),
+    },
     ...overrides,
   };
   const server = await startInternalApi({ port: 0, host: "127.0.0.1", token, handlers });
@@ -104,7 +109,7 @@ describe("API interna", { timeout: 60_000 }, () => {
     expect(await request("POST", "/trunks/apply", { token, body: { organizationId: ORG } })).toEqual({ status: 200, body: { applied: true } });
     expect(calls).toEqual([
       ["simulate", { organizationId: ORG, agentId: AGENT }],
-      ["outbound", { organizationId: ORG, agentId: AGENT, toE164: "+5531999998888" }],
+      ["outbound", { organizationId: ORG, agentId: AGENT, toE164: "+5531999998888", mode: "ai" }],
       ["applyTrunks", { organizationId: ORG }],
     ]);
   });
@@ -194,5 +199,48 @@ describe("API interna", { timeout: 60_000 }, () => {
 
     const missing = await api("segredo-interno", { agentTestState: async () => ({ code: "agent_not_found", message: "gone" }) });
     expect(await missing.request("POST", "/agent-tests/state", { token: "segredo-interno", body })).toEqual({ status: 409, body: { code: "agent_not_found", message: "gone" } });
+  });
+
+  it("claim, hangup e estado do atendente: validam o corpo e passam adiante", async () => {
+    const { request, calls } = await api("segredo-interno");
+    const CALL = "0d000000-0000-4000-8000-000000000003";
+    expect(await request("POST", "/attendants/claim", { token: "segredo-interno", body: { organizationId: ORG, callId: CALL, userId: "u-1" } })).toEqual({ status: 200, body: { ticket: "tk", expiresInSeconds: 60 } });
+    expect((await request("POST", "/attendants/claim", { token: "segredo-interno", body: { organizationId: ORG, callId: "x", userId: "u-1" } })).status).toBe(400);
+    expect((await request("POST", "/attendants/claim", { token: "segredo-interno", body: { organizationId: ORG, callId: CALL, userId: "" } })).status).toBe(400);
+    expect((await request("POST", "/attendants/claim", { token: "errado", body: { organizationId: ORG, callId: CALL, userId: "u-1" } })).status).toBe(401);
+    expect(await request("POST", "/attendants/hangup", { token: "segredo-interno", body: { organizationId: ORG, callId: CALL } })).toEqual({ status: 200, body: { ok: true } });
+    expect(await request("POST", "/attendants/state", { token: "segredo-interno", body: { organizationId: ORG, callId: CALL } })).toEqual({
+      status: 200,
+      body: { callId: CALL, status: "connected", claimedBy: "u-1", endedReason: null },
+    });
+    expect(calls).toEqual([
+      ["attendants.claim", { organizationId: ORG, callId: CALL, userId: "u-1" }],
+      ["attendants.hangup", { organizationId: ORG, callId: CALL }],
+      ["attendants.state", { organizationId: ORG, callId: CALL }],
+    ]);
+  });
+
+  it("recusa da sala vira 409 com o código", async () => {
+    const refused = { code: "already_claimed", message: "x" };
+    const { request } = await api("segredo-interno", {
+      attendants: { claim: async () => refused, hangup: async () => ({ ok: true as const }), state: async () => ({ code: "call_not_found", message: "y" }) },
+    });
+    const body = { organizationId: ORG, callId: "0d000000-0000-4000-8000-000000000003" };
+    expect(await request("POST", "/attendants/claim", { token: "segredo-interno", body: { ...body, userId: "u-1" } })).toEqual({ status: 409, body: refused });
+    expect(await request("POST", "/attendants/state", { token: "segredo-interno", body })).toEqual({ status: 409, body: { code: "call_not_found", message: "y" } });
+  });
+
+  it("saída: modo attendant pede requestedBy; modo ai pede agentId; o padrão é ai", async () => {
+    const { request, calls } = await api("segredo-interno");
+    const base = { organizationId: ORG, toE164: "+5531999998888" };
+    expect((await request("POST", "/calls/outbound", { token: "segredo-interno", body: { ...base, mode: "attendant" } })).status).toBe(400);
+    expect((await request("POST", "/calls/outbound", { token: "segredo-interno", body: { ...base, mode: "ai" } })).status).toBe(400);
+    expect((await request("POST", "/calls/outbound", { token: "segredo-interno", body: { ...base, mode: "fila", agentId: AGENT } })).status).toBe(400);
+    expect((await request("POST", "/calls/outbound", { token: "segredo-interno", body: { ...base, mode: "attendant", requestedBy: "u-1" } })).status).toBe(200);
+    expect((await request("POST", "/calls/outbound", { token: "segredo-interno", body: { ...base, agentId: AGENT } })).status).toBe(200);
+    expect(calls).toEqual([
+      ["outbound", { ...base, mode: "attendant", requestedBy: "u-1" }],
+      ["outbound", { ...base, mode: "ai", agentId: AGENT }],
+    ]);
   });
 });
