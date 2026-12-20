@@ -23,7 +23,7 @@ beforeEach(async () => {
 // As empresas que os testes criam (e as lápides que deixam) saem no fim: o banco é compartilhado e
 // outros arquivos exigem que nenhuma empresa fique em exclusão.
 const created: string[] = [];
-const track = async (made: Promise<{ organizationId: string }>) => {
+const track = async <T extends { organizationId: string }>(made: Promise<T>): Promise<T> => {
   const result = await made;
   created.push(result.organizationId);
   return result;
