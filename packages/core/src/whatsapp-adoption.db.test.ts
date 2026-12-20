@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { openTestDbs } from "../test/helpers";
 import { createServiceOrganization, suspendServiceOrganization } from "./service-organizations";
-import { adoptWhatsAppSession, organizationOfAdoptedSession, readWhatsAppAdoption, releaseWhatsAppSession } from "./whatsapp-adoption";
+import { adoptWhatsAppSession, isAdoptedSession, organizationOfAdoptedSession, readWhatsAppAdoption, releaseWhatsAppSession } from "./whatsapp-adoption";
 import { withOrg } from "./with-org";
 
 // A sessão do WaCalls de outro sistema (o Atendimento Único) que a organização adota pelo nome.
@@ -80,11 +80,21 @@ describe("adoção de sessão do WaCalls", () => {
 
   it("nome próprio da instalação ou fora da forma é recusado", async () => {
     const org = await empresaComAgente();
-    for (const invalido of ["deskvoice_00000000-0000-4000-8000-000000000000", "", "a b", "x".repeat(101), "org/../x"]) {
+    for (const invalido of [
+      "deskvoice_00000000-0000-4000-8000-000000000000",
+      `DeskVoice_${org}`,
+      `DESKVOICE_${org}`,
+      "",
+      "a b",
+      "x".repeat(101),
+      "org/../x",
+    ]) {
       await expect(adoptWhatsAppSession(app, org, invalido, now)).rejects.toThrow("invalid_session_name");
     }
     // O banco também recusa, mesmo sem passar pela função.
-    await expect(owner.pool.query("insert into whatsapp_call_adoptions (organization_id, session_name, adopted_at) values ($1, 'deskvoice_x', $2)", [org, now])).rejects.toThrow(/check/);
+    for (const proprio of ["deskvoice_x", "DeskVoice_x", "DESKVOICE_x"]) {
+      await expect(owner.pool.query("insert into whatsapp_call_adoptions (organization_id, session_name, adopted_at) values ($1, $2, $3)", [org, proprio, now])).rejects.toThrow(/check/);
+    }
   });
 
   it("empresa com sessão própria não adota", async () => {
@@ -117,6 +127,19 @@ describe("adoção de sessão do WaCalls", () => {
     expect(await organizationOfAdoptedSession(app, nome("org_ffff"))).toBe(org);
     expect(await organizationOfAdoptedSession(app, nome("org_zzzz"))).toBeNull();
     expect(await organizationOfAdoptedSession(app, `deskvoice_${org}`)).toBeNull();
+  });
+
+  it("a sessão adotada é reconhecida em qualquer estado da empresa, para nunca ser despareada", async () => {
+    const org = await empresaComAgente();
+    await adoptWhatsAppSession(app, org, nome("org_jjjj"), now);
+    await owner.pool.query("update organizations set suspended_at = $2, deleting_at = $2 where id = $1", [org, now]);
+    try {
+      expect(await isAdoptedSession(app, nome("org_jjjj"))).toBe(true);
+      expect(await isAdoptedSession(app, nome("org_kkkk"))).toBe(false);
+      expect(await isAdoptedSession(app, `deskvoice_${org}`)).toBe(false);
+    } finally {
+      await owner.pool.query("update organizations set deleting_at = null where id = $1", [org]);
+    }
   });
 
   it("isolamento: uma empresa não lê a adoção da outra por withOrg", async () => {

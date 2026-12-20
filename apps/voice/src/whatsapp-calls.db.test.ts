@@ -780,6 +780,22 @@ describe("ligação pelo WhatsApp: sessão adotada de outro sistema", { timeout:
     expect(call.status).toBe("ringing");
   });
 
+  it("I1: `DeskVoice_<id>` de outro sistema não é sessão própria: a da organização apagada não é despareada, e a da ativa não a atende", async () => {
+    const logged = await listenWithLog();
+    const gone = await createOrganization(app, "wa-case-gone");
+    await withSystem(app, (q) => q.exec("delete from organizations where id = $1", [gone]));
+    const live = await connected("wa-case-live");
+    const foreignGone = wacalls.paired(`DeskVoice_${gone}`, NUMBER.slice(1));
+    const foreignLive = wacalls.paired(`DESKVOICE_${live.organizationId}`, NUMBER.slice(1));
+    const first = wacalls.ring(foreignGone, `${CALLER.slice(1)}@s.whatsapp.net`);
+    const second = wacalls.ring(foreignLive, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => logged.filter((entry) => entry.message === notOurs).length >= 2, "both calls to be ignored");
+    expect(onlyListed().filter((line) => line !== "GET /api/sessions")).toEqual([]);
+    expect([callPaths(first), callPaths(second)]).toEqual([[], []]);
+    expect(wacalls.sessions.has(foreignGone.id)).toBe(true);
+    expect(await callsOf(app, live.organizationId)).toEqual([]);
+  });
+
   it("A6: a organização com adoção ativa conta como serviço pedido, para o processo ouvir o WaCalls desde a partida", async () => {
     const before = await withSystem(app, (q) => q.many<{ organization_id: string }>("update whatsapp_call_sessions set service_wanted = false where service_wanted returning organization_id"));
     try {

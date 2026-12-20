@@ -89,9 +89,13 @@ export const wacallsFromEnv = (log?: Logger): WacallsOptions => {
  */
 export const wacallsSessionName = (organizationId: string): string => `deskvoice_${organizationId}`;
 
-/** O inverso de `wacallsSessionName`: a organização dona da sessão, ou `null` se o nome não é nosso. */
+/**
+ * O inverso de `wacallsSessionName`: a organização dona da sessão, ou `null` se o nome não é nosso.
+ * Só o nome EXATO que este processo cria (prefixo e id em minúsculas): `DeskVoice_<id>` pode ser
+ * uma sessão de outro sistema da mesma instalação, e tratá-la como própria a despareia.
+ */
 export function organizationOfSession(name: string | null | undefined): string | null {
-  return /^deskvoice_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(name ?? "")?.[1]?.toLowerCase() ?? null;
+  return /^deskvoice_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(name ?? "")?.[1] ?? null;
 }
 
 const sessionSchema = z.object({

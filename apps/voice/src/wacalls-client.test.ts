@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Logger } from "./log";
-import { WACALLS_URL, wacallsFromEnv, wacallsUrlFromEnv } from "./wacalls-client";
+import { WACALLS_URL, organizationOfSession, wacallsFromEnv, wacallsSessionName, wacallsUrlFromEnv } from "./wacalls-client";
 
 // `WACALLS_URL` (contrato C3 de docs/plans/2026-12-20-whatsapp-adotado.md): só uma origem http(s)
 // limpa, para o token nunca ir a um caminho com credencial ou redirecionamento.
@@ -55,5 +55,18 @@ describe("wacallsFromEnv", () => {
     process.env.WACALLS_API_TOKEN = "t";
     process.env.WACALLS_URL = "http://u:p@wacalls:8080";
     expect(wacallsFromEnv(log)).toEqual({ token: "" });
+  });
+});
+
+describe("organizationOfSession", () => {
+  const id = "1b2c3d4e-0000-4000-8000-00000000abcd";
+  it("só reconhece o nome exato que este processo cria", () => {
+    expect(organizationOfSession(wacallsSessionName(id))).toBe(id);
+  });
+
+  it("outra caixa no prefixo ou no id não é sessão própria (pode ser de outro sistema)", () => {
+    for (const name of [`DeskVoice_${id}`, `DESKVOICE_${id}`, `deskvoice_${id.toUpperCase()}`, `deskvoice_${id}x`, `org_${id}`, "", null, undefined]) {
+      expect(organizationOfSession(name), String(name)).toBeNull();
+    }
   });
 });

@@ -14,7 +14,8 @@ import { withOrg, withSystem } from "./with-org";
 
 /** O nome que se pode adotar. Além disto, nunca `deskvoice_*`: essas são as sessões próprias da instalação. */
 export const ADOPTABLE_SESSION_NAME = /^[A-Za-z0-9_-]{1,100}$/;
-const OWN_SESSION_PREFIX = "deskvoice_";
+// Em qualquer caixa: `DeskVoice_<id>` não pode passar por sessão própria de outra organização.
+const OWN_SESSION_PREFIX = /^deskvoice_/i;
 
 export interface WhatsAppAdoption {
   adopted: boolean;
@@ -30,7 +31,9 @@ const UNIQUE_VIOLATION = "23505";
 const isFounding = (db: Db, organizationId: string): Promise<boolean> =>
   withSystem(db, async (q) => (await q.one("select 1 from installation_settings where key = $1 and value #>> '{}' = $2", [FOUNDING_ORGANIZATION_KEY, organizationId])) !== null);
 
-const adoptable = (sessionName: string): boolean => ADOPTABLE_SESSION_NAME.test(sessionName) && !sessionName.startsWith(OWN_SESSION_PREFIX);
+/** O nome tem a forma de uma sessão adotável: `ADOPTABLE_SESSION_NAME` e sem o prefixo próprio, em qualquer caixa. */
+export const isAdoptableSessionName = (sessionName: string): boolean => ADOPTABLE_SESSION_NAME.test(sessionName) && !OWN_SESSION_PREFIX.test(sessionName);
+const adoptable = isAdoptableSessionName;
 
 /**
  * Adota a sessão `sessionName` para a organização. Idempotente: adotar de novo o mesmo nome não muda
@@ -118,4 +121,12 @@ export async function organizationOfAdoptedSession(db: Db, sessionName: string):
     ),
   );
   return row?.organization_id ?? null;
+}
+
+/**
+ * A sessão com este nome foi adotada por alguma organização, em qualquer estado (ativa, suspensa ou em
+ * exclusão). Defesa do motor antes de despareá-la ou apagá-la no WaCalls: a adotada é do outro sistema.
+ */
+export async function isAdoptedSession(db: Db, sessionName: string): Promise<boolean> {
+  return withSystem(db, async (q) => (await q.one("select 1 from whatsapp_call_adoptions where session_name = $1", [sessionName])) !== null);
 }

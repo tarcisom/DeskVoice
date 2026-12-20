@@ -6,9 +6,9 @@
 -- Trava: só cria uma tabela nova (vazia); nada muda nas que já existem.
 create table whatsapp_call_adoptions (
   organization_id uuid primary key references organizations (id) on delete cascade,
-  -- Nome da sessão no WaCalls. Nunca `deskvoice_*`: essas são as próprias desta instalação.
+  -- Nome da sessão no WaCalls. Nunca `deskvoice_*`, em qualquer caixa: essas são as próprias desta instalação.
   session_name text not null unique
-    check (session_name ~ '^[A-Za-z0-9_-]{1,100}$' and session_name not like 'deskvoice\_%'),
+    check (session_name ~ '^[A-Za-z0-9_-]{1,100}$' and session_name not ilike 'deskvoice\_%'),
   adopted_at timestamptz not null
 );
 

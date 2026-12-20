@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_SPOKEN_LANGUAGE,
+  isAdoptedSession,
   organizationGone,
   organizationOfAdoptedSession,
   organizationSuspended,
@@ -321,6 +322,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
     log("info", "WhatsApp call to a deleted organization: playing the unavailable notice", { organizationId, reference });
     const unpair = async (): Promise<void> => {
       try {
+        // Defesa: a sessão adotada é do outro sistema, e nunca é despareada por aqui (o nome próprio
+        // exato e a recusa do banco já a deixam de fora; isto cobre um banco mexido à mão).
+        if (await isAdoptedSession(db, session.name)) {
+          log("error", "refusing to unpair an adopted WhatsApp calls session", { organizationId });
+          return;
+        }
         // Nesta ordem: sair com a sessão pareada é o que tira o aparelho do celular.
         if (isPaired(session)) await wacallsLogoutSession(options, session.id);
         await wacallsDeleteSession(options, session.id);
