@@ -78,6 +78,56 @@ describe("caixa de saída dos eventos para o AU", () => {
     ]);
   });
 
+  it("a IA transfere de novo depois do returned_to_ai: a chamada reabre, o seq continua e o claim volta a valer", async () => {
+    const org = await createOrganization(app, "ev-segunda-transferencia");
+    const callId = await createCall(app, org, T0);
+    await withOrg(app, org, (q) => openAttendantCall(q, { callId, origin: "ai_transfer" }, T0));
+    const first = await withOrg(app, org, async (q) => [
+      await queueAttendantEvent(q, { callId, type: "ringing" }, T0),
+      await queueAttendantEvent(q, { callId, type: "claimed", userId: "u-1" }, T0),
+      await queueAttendantEvent(q, { callId, type: "returned_to_ai", reason: "no_answer" }, T0),
+    ]);
+    expect(first).toEqual([1, 2, 3]);
+    await withOrg(app, org, (q) => q.exec("update attendant_calls set claimed_by = 'u-1', claimed_at = $2 where call_id = $1", [callId, T0]));
+    // A segunda transferência da mesma ligação: o `returned_to_ai` fechou só a primeira tentativa.
+    await withOrg(app, org, (q) => openAttendantCall(q, { callId, origin: "ai_transfer" }, plus(60_000)));
+    const row = await withOrg(app, org, (q) =>
+      q.one<{ terminal_type: string | null; ended_reason: string | null; claimed_by: string | null; claimed_at: Date | null; origin: string; created_at: Date }>(
+        "select terminal_type, ended_reason, claimed_by, claimed_at, origin, created_at from attendant_calls where call_id = $1",
+        [callId],
+      ),
+    );
+    expect(row).toEqual({ terminal_type: null, ended_reason: null, claimed_by: null, claimed_at: null, origin: "ai_transfer", created_at: T0 });
+    const second = await withOrg(app, org, async (q) => [
+      await queueAttendantEvent(q, { callId, type: "ringing" }, plus(60_000)),
+      await queueAttendantEvent(q, { callId, type: "claimed", userId: "u-2" }, plus(61_000)),
+      await queueAttendantEvent(q, { callId, type: "ended", userId: "u-2", reason: "attendant_hangup" }, plus(90_000)),
+    ]);
+    // Nunca reusa um seq: o AU deduplica por (callId, type, seq).
+    expect(second).toEqual([4, 5, 6]);
+    const events = await withOrg(app, org, (q) => q.many<{ seq: number; type: string }>("select seq, type from attendant_call_events where call_id = $1 order by seq", [callId]));
+    expect(events.map((event) => `${event.seq}:${event.type}`)).toEqual(["1:ringing", "2:claimed", "3:returned_to_ai", "4:ringing", "5:claimed", "6:ended"]);
+  });
+
+  it("só o returned_to_ai reabre: depois de missed ou ended a chamada fica fechada", async () => {
+    for (const [label, origin, terminal] of [
+      ["ev-reabre-missed", "line", "missed"],
+      ["ev-reabre-ended", "ai_transfer", "ended"],
+    ] as const) {
+      const org = await createOrganization(app, label);
+      const callId = await createCall(app, org, T0);
+      await withOrg(app, org, (q) => openAttendantCall(q, { callId, origin }, T0));
+      await withOrg(app, org, async (q) => {
+        await queueAttendantEvent(q, { callId, type: "ringing" }, T0);
+        await queueAttendantEvent(q, { callId, type: terminal, reason: "no_answer" }, T0);
+      });
+      await withOrg(app, org, (q) => openAttendantCall(q, { callId, origin: "ai_transfer" }, plus(60_000)));
+      const ringing = await withOrg(app, org, (q) => queueAttendantEvent(q, { callId, type: "ringing" }, plus(60_000)));
+      const row = await withOrg(app, org, (q) => q.one<{ terminal_type: string | null; origin: string }>("select terminal_type, origin from attendant_calls where call_id = $1", [callId]));
+      expect([ringing, row]).toEqual([null, { terminal_type: terminal, origin }]);
+    }
+  });
+
   it("chamada sem atendente não entra na caixa", async () => {
     const org = await createOrganization(app, "ev-sem");
     const callId = await createCall(app, org, T0);
