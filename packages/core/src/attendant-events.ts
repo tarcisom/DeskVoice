@@ -57,17 +57,30 @@ export async function openAttendantCall(q: OrgQuery, input: { callId: string; or
 /**
  * Põe um evento na caixa, na mesma transação de quem chama. Devolve o `seq`, ou `null` quando a
  * chamada não é de atendente ou o fim (evento terminal) já foi posto.
+ *
+ * Depois do fim, nada mais entra: nem outro fim, nem um evento do meio (um `claimed` ou `connected` que
+ * perdeu a corrida para o `missed`/`ended` chegaria ao AU depois dele e reabriria a chamada lá). O
+ * `outbound_result` da saída da IA (`ai_outbound`) tem cadeado próprio (`result_queued`): a IA pode ter
+ * passado a ligação aos atendentes, e o resultado da saída (posto pela `summarize_call` quando a parte
+ * da IA acaba, em geral com a ponte ainda aberta) não impede o fim da ponte, nem o fim da ponte o impede.
  */
 export async function queueAttendantEvent(
   q: OrgQuery,
   input: { callId: string; type: AttendantEventType; userId?: string | null; reason?: string | null },
   at: Date,
 ): Promise<number | null> {
-  if (TERMINAL.has(input.type)) {
+  const terminal = TERMINAL.has(input.type);
+  if (input.type === "outbound_result") {
+    const locked = await q.exec("update attendant_calls set result_queued = true where call_id = $1 and not result_queued", [input.callId]);
+    if (locked === 0) return null;
+  } else if (terminal) {
     const locked = await q.exec("update attendant_calls set terminal_type = $2, ended_reason = $3 where call_id = $1 and terminal_type is null", [input.callId, input.type, input.reason ?? null]);
     if (locked === 0) return null;
   }
-  const row = await q.one<{ seq: number }>("update attendant_calls set next_seq = next_seq + 1 where call_id = $1 returning next_seq - 1 as seq", [input.callId]);
+  const row = await q.one<{ seq: number }>(
+    "update attendant_calls set next_seq = next_seq + 1 where call_id = $1 and ($2 or terminal_type is null) returning next_seq - 1 as seq",
+    [input.callId, terminal],
+  );
   if (!row) return null;
   await q.exec(
     "insert into attendant_call_events (organization_id, call_id, seq, type, at, user_id, reason, next_at) values ($1, $2, $3, $4, $5, $6, $7, $5)",
@@ -110,7 +123,9 @@ export async function claimDueAttendantEvents(db: Db, now: Date, limit = 20): Pr
          returning e.*
        )
        select c.organization_id, c.call_id, c.seq, c.type, c.at, c.user_id, c.reason, c.attempts,
-              calls.direction, calls.from_e164, calls.to_e164, ac.origin,
+              calls.direction, calls.from_e164, calls.to_e164,
+              -- Na saída da IA, só o resultado é dela: o resto é a IA passando a ligação aos atendentes.
+              case when ac.origin = 'ai_outbound' and c.type <> 'outbound_result' then 'ai_transfer' else ac.origin end as origin,
               case when c.type = 'outbound_result' then calls.summary end as summary
          from claimed c
          join calls on calls.id = c.call_id

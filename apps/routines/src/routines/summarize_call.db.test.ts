@@ -1,4 +1,4 @@
-import { createAccount, encryptSecret, openAttendantCall, recordEvent, withOrg, withSystem, type CallEventKind } from "@deskvoice/core";
+import { createAccount, encryptSecret, openAttendantCall, queueAttendantEvent, recordEvent, withOrg, withSystem, type CallEventKind } from "@deskvoice/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ANALYSIS_SETTING, AUTO_TRANSCRIPTION_SETTING, OUTCOME_SETTING, TRANSCRIPTION_SETTING } from "@deskvoice/voice-engine";
 import { createCall, createOrganization, depsFor, openTestDbs, putSetting, putWhatsAppConnector, secretKey, t0, task, tasksOf } from "../../test/helpers";
@@ -115,6 +115,19 @@ describe("summarize_call", () => {
     await summarizeCall.run(task(org, "summarize_call", {}, callId), depsFor(app));
     const rows = await withOrg(app, org, (q) => q.many<{ type: string; user_id: string; reason: string }>("select type, user_id, reason from attendant_call_events where call_id = $1", [callId]));
     expect(rows).toEqual([{ type: "outbound_result", user_id: "u-9", reason: "end_call" }]);
+  });
+
+  it("saída da IA que a IA passou aos atendentes: o fim da ponte não impede o outbound_result", async () => {
+    const callId = await createCall(app, org, t0);
+    await withSystem(app, (q) => q.exec("update calls set direction = 'outbound', status = 'transferred', end_reason = 'transferred' where id = $1", [callId]));
+    await withOrg(app, org, async (q) => {
+      await openAttendantCall(q, { callId, origin: "ai_outbound", requestedBy: "u-9" }, t0);
+      await queueAttendantEvent(q, { callId, type: "ringing" }, t0);
+      await queueAttendantEvent(q, { callId, type: "ended", userId: "u-1", reason: "attendant_hangup" }, t0);
+    });
+    await summarizeCall.run(task(org, "summarize_call", {}, callId), depsFor(app));
+    const rows = await withOrg(app, org, (q) => q.many<{ type: string }>("select type from attendant_call_events where call_id = $1 order by seq", [callId]));
+    expect(rows.map((row) => row.type)).toEqual(["ringing", "ended", "outbound_result"]);
   });
 
   it("ligação que não é de atendente não põe nada na caixa do AU", async () => {

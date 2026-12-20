@@ -266,26 +266,39 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
     async claim({ organizationId, callId, userId }) {
       const call = live.get(callId);
       if (!call || call.organizationId !== organizationId) {
-        const row = await withOrg(db, organizationId, (q) => q.one<{ status: string }>("select status from calls where id = $1", [callId]));
-        return { code: row && ENDED_STATUSES.has(row.status) ? "call_ended" : "call_not_found" };
+        // Fora da sala: acabou (a ligação, ou só a espera, como a que voltou para a IA) ou nunca existiu.
+        const row = await withOrg(db, organizationId, (q) =>
+          q.one<{ status: string; terminal_type: string | null }>(
+            "select c.status, ac.terminal_type from calls c left join attendant_calls ac on ac.call_id = c.id where c.id = $1",
+            [callId],
+          ),
+        );
+        return { code: row && (ENDED_STATUSES.has(row.status) || row.terminal_type !== null) ? "call_ended" : "call_not_found" };
       }
       if (call.state === "ended") return { code: "call_ended" };
       // O mesmo atendente pode pedir de novo enquanto a chamada não terminou (recarregou a página, §5.1):
       // ganha passe novo, e o socket antigo sai com 4409 quando o novo conectar.
       if (call.claimedBy !== undefined && call.claimedBy !== userId) return { code: "already_claimed" };
       const first = call.claimedBy === undefined;
-      const won = await withOrg(db, organizationId, async (q) => {
+      // `terminal_type is null`: o fim (o prazo de 30 s, quem ligou desistiu) pode ter sido gravado enquanto
+      // este pedido chegava. Quem chega depois do fim perde (`call_ended`) e não põe `claimed` na caixa.
+      const outcome = await withOrg(db, organizationId, async (q): Promise<"won" | "taken" | "ended"> => {
         const row = await q.one<{ call_id: string }>(
-          "update attendant_calls set claimed_by = $2, claimed_at = coalesce(claimed_at, $3) where call_id = $1 and (claimed_by is null or claimed_by = $2) returning call_id",
+          "update attendant_calls set claimed_by = $2, claimed_at = coalesce(claimed_at, $3) where call_id = $1 and terminal_type is null and (claimed_by is null or claimed_by = $2) returning call_id",
           [callId, userId, clock.now()],
         );
-        if (row && first) {
+        if (!row) {
+          const current = await q.one<{ terminal_type: string | null }>("select terminal_type from attendant_calls where call_id = $1", [callId]);
+          return current?.terminal_type ? "ended" : "taken";
+        }
+        if (first) {
           await recordEvent(q, callId, "attendant_claimed", { userId }, clock.now());
           await queue(q, callId, "claimed", { userId });
         }
-        return row !== null;
+        return "won";
       });
-      if (!won) return { code: "already_claimed" };
+      if (outcome === "ended") return { code: "call_ended" };
+      if (outcome === "taken") return { code: "already_claimed" };
       // A chamada pode ter acabado durante a escrita acima (`forget` a tira da sala).
       if (live.get(callId) !== call) return { code: "call_ended" };
       call.claimedBy = userId;

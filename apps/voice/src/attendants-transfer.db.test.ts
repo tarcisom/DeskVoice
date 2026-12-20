@@ -90,6 +90,8 @@ function attendantSocket(port: number, ticket: string) {
   return { ws, texts, frames, closed };
 }
 
+const types = (posted: Array<Record<string, unknown>>, callId: string) => posted.filter((body) => body.callId === callId).map((body) => body.type);
+
 const transfer = { id: "t1", name: "transfer_to_human", args: { reason: "pediu pessoa", summary: "quer orçamento" } };
 
 describe("a IA transfere para os atendentes", { timeout: 60_000 }, () => {
@@ -122,7 +124,7 @@ describe("a IA transfere para os atendentes", { timeout: 60_000 }, () => {
   });
 
   it("ninguém pega em 30 s: volta para a IA no mesmo áudio e avisa returned_to_ai", async () => {
-    const { callId, asterisk, timers, posted, manual } = await scene("ia-volta");
+    const { organizationId, callId, asterisk, timers, posted, manual, running } = await scene("ia-volta");
     manual.emit("toolCall", transfer);
     await waitFor(async () => (await kindsOf(app, callId)).includes("attendants_ringing"), "the room to ring");
     timers.fire(ATTENDANT_RING_TIMEOUT_MS);
@@ -134,6 +136,9 @@ describe("a IA transfere para os atendentes", { timeout: 60_000 }, () => {
     expect(await kindsOf(app, callId)).toEqual(expect.arrayContaining(["attendants_unanswered", "transfer_returned"]));
     await waitFor(() => posted.some((b) => b.callId === callId && b.type === "returned_to_ai"), "returned_to_ai");
     expect(posted.find((b) => b.callId === callId && b.type === "returned_to_ai")).toMatchObject({ reason: "no_answer", origin: "ai_transfer" });
+    // A ligação segue com a IA (`in_progress`), mas a espera acabou: pegar agora é 410, não 404.
+    expect(await running.attendants.claim({ organizationId, callId, userId: "u-7" })).toEqual({ code: "call_ended" });
+    expect(types(posted, callId)).not.toContain("claimed");
   });
 
   it("quem ligou desliga enquanto toca: a ligação termina e o AU recebe ended/caller_hangup", async () => {

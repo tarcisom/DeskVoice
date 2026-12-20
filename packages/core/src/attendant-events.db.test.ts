@@ -33,6 +33,51 @@ describe("caixa de saída dos eventos para o AU", () => {
     expect(seqs).toEqual([1, 2, 3, null]);
   });
 
+  it("depois do fim, nenhum evento do meio entra: o claim que perdeu a corrida para o missed não chega ao AU", async () => {
+    const { org, callId } = await scene("ev-depois-do-fim");
+    const seqs = await withOrg(app, org, async (q) => [
+      await queueAttendantEvent(q, { callId, type: "ringing" }, T0),
+      await queueAttendantEvent(q, { callId, type: "missed", reason: "no_answer" }, T0),
+      await queueAttendantEvent(q, { callId, type: "claimed", userId: "u-1" }, T0),
+      await queueAttendantEvent(q, { callId, type: "connected", userId: "u-1" }, T0),
+    ]);
+    expect(seqs).toEqual([1, 2, null, null]);
+    const rows = await withOrg(app, org, (q) => q.many<{ type: string }>("select type from attendant_call_events where call_id = $1 order by seq", [callId]));
+    expect(rows.map((row) => row.type)).toEqual(["ringing", "missed"]);
+  });
+
+  it("saída da IA que passou aos atendentes: os eventos da ponte saem como ai_transfer, e o outbound_result ainda vem no fim", async () => {
+    const org = await createOrganization(app, "ev-ia-ponte");
+    const callId = await createCall(app, org, T0);
+    await withOrg(app, org, (q) => openAttendantCall(q, { callId, origin: "ai_outbound", requestedBy: "u-9" }, T0));
+    const seqs = await withOrg(app, org, async (q) => [
+      await queueAttendantEvent(q, { callId, type: "ringing" }, T0),
+      await queueAttendantEvent(q, { callId, type: "claimed", userId: "u-1" }, T0),
+      await queueAttendantEvent(q, { callId, type: "connected", userId: "u-1" }, T0),
+      // A parte da IA acabou (`transferred`): a rotina põe o resultado com a ponte ainda aberta.
+      await queueAttendantEvent(q, { callId, type: "outbound_result", userId: "u-9", reason: "transferred" }, T0),
+      await queueAttendantEvent(q, { callId, type: "outbound_result", userId: "u-9", reason: "transferred" }, T0),
+      await queueAttendantEvent(q, { callId, type: "ended", userId: "u-1", reason: "attendant_hangup" }, T0),
+      await queueAttendantEvent(q, { callId, type: "claimed", userId: "u-2" }, T0),
+      await queueAttendantEvent(q, { callId, type: "ended", reason: "x" }, T0),
+    ]);
+    expect(seqs).toEqual([1, 2, 3, 4, null, 5, null, null]);
+    const delivered: Array<[string, string]> = [];
+    for (let i = 0; i < 5; i++) {
+      const [due] = (await claimDueAttendantEvents(app, T0)).filter((d) => d.body.callId === callId);
+      if (!due) throw new Error(`event ${i + 1} not due`);
+      delivered.push([due.body.type, due.body.origin]);
+      await settleAttendantEvent(app, due, { delivered: true }, T0);
+    }
+    expect(delivered).toEqual([
+      ["ringing", "ai_transfer"],
+      ["claimed", "ai_transfer"],
+      ["connected", "ai_transfer"],
+      ["outbound_result", "ai_outbound"],
+      ["ended", "ai_transfer"],
+    ]);
+  });
+
   it("chamada sem atendente não entra na caixa", async () => {
     const org = await createOrganization(app, "ev-sem");
     const callId = await createCall(app, org, T0);

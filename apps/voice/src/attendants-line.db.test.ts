@@ -180,6 +180,16 @@ describe("linha que toca direto para os atendentes", { timeout: 60_000 }, () => 
     expect(await running.attendants.state({ organizationId, callId: "c0000000-0000-4000-8000-00000000dead" })).toBeNull();
   });
 
+  it("claim que chega depois do fim gravado (a corrida com o prazo de 30 s): call_ended, e nenhum claimed vai ao AU", async () => {
+    const { organizationId, callId, running, posted } = await scene("linha-corrida");
+    // O fim já está no banco e a sala ainda não tirou a chamada: o pedido que chega agora perde.
+    await withSystem(app, (q) => q.exec("update attendant_calls set terminal_type = 'missed', ended_reason = 'no_answer' where call_id = $1", [callId]));
+    expect(await running.attendants.claim({ organizationId, callId, userId: "u-1" })).toEqual({ code: "call_ended" });
+    expect(await withSystem(app, (q) => q.many("select 1 from attendant_call_events where call_id = $1 and type = 'claimed'", [callId]))).toEqual([]);
+    expect(await kindsOf(app, callId)).not.toContain("attendant_claimed");
+    expect(types(posted, callId)).not.toContain("claimed");
+  });
+
   it("claim de chamada que não existe ou já acabou", async () => {
     const { organizationId, callId, running, asterisk } = await scene("linha-claim");
     expect(await running.attendants.claim({ organizationId, callId: "c0000000-0000-4000-8000-00000000dead", userId: "u-1" })).toEqual({ code: "call_not_found" });
