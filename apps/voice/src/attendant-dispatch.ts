@@ -12,6 +12,9 @@ import { loadWhatsAppConnector, postCallEventToDeskcomm, type SafeFetchOptions }
 import { messageOf, type Logger } from "./log";
 import type { Schedule } from "./transport";
 
+/** Piso da espera até o próximo ciclo: mesmo um prazo já vencido não faz o despachante girar sem pausa. */
+const MIN_WAIT_MS = 50;
+
 export interface AttendantDispatchDeps {
   db: Db;
   clock: Clock;
@@ -62,7 +65,7 @@ export async function startAttendantDispatch(deps: AttendantDispatchDeps): Promi
       } while (again && !closed);
       const next = await nextAttendantEventAt(db);
       cancelTimer();
-      if (next && !closed) cancelTimer = schedule(wake, Math.max(0, next.getTime() - clock.now().getTime()));
+      if (next && !closed) cancelTimer = schedule(wake, Math.max(MIN_WAIT_MS, next.getTime() - clock.now().getTime()));
     } finally {
       running = false;
     }

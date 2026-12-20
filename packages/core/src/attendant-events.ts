@@ -180,8 +180,18 @@ export async function settleAttendantEvent(
   });
 }
 
+/**
+ * Quando o próximo evento pode sair. Só conta o primeiro da fila de cada chamada, o mesmo critério de
+ * `claimDueAttendantEvents`: o evento que espera um anterior (em voo, ou aguardando nova tentativa) não
+ * está pronto, mesmo com `next_at` vencido, e contá-lo faria o despachante acordar sem parar.
+ */
 export async function nextAttendantEventAt(db: Db): Promise<Date | null> {
-  const row = await withSystem(db, (q) => q.one<{ next_at: Date | null }>("select min(next_at) as next_at from attendant_call_events"));
+  const row = await withSystem(db, (q) =>
+    q.one<{ next_at: Date | null }>(
+      `select min(e.next_at) as next_at from attendant_call_events e
+        where not exists (select 1 from attendant_call_events p where p.call_id = e.call_id and p.seq < e.seq)`,
+    ),
+  );
   return row?.next_at ?? null;
 }
 

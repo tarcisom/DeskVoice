@@ -6,7 +6,7 @@ import {
   queueAttendantEvent,
   settleAttendantEvent,
 } from "./attendant-events";
-import { withOrg } from "./with-org";
+import { withOrg, withSystem } from "./with-org";
 import { createCall, createOrganization, openTestDbs } from "../test/helpers";
 
 const { app } = openTestDbs();
@@ -147,6 +147,23 @@ describe("caixa de saída dos eventos para o AU", () => {
       q.many<{ kind: string; payload: unknown }>("select kind, payload from call_events where call_id = $1 and kind = 'attendant_event_failed'", [callId]),
     );
     expect(events).toEqual([{ kind: "attendant_event_failed", payload: { seq: 1, type: "ringing", attempts: 4, error: "http 503" } }]);
+  });
+
+  it("o próximo prazo é o do primeiro da fila: o evento que espera o anterior em voo não conta", async () => {
+    // `nextAttendantEventAt` olha a caixa da instalação inteira: o teste a esvazia (os arquivos com banco rodam um de cada vez).
+    await withSystem(app, (q) => q.exec("delete from attendant_call_events"));
+    const { org, callId } = await scene("ev-prazo");
+    await withOrg(app, org, (q) => queueAttendantEvent(q, { callId, type: "ringing" }, T0));
+    const [first] = (await claimDueAttendantEvents(app, T0)).filter((due) => due.body.callId === callId);
+    if (!first) throw new Error("no event claimed");
+    // O primeiro está em voo (o prazo dele foi para frente); o segundo entra vencido.
+    await withOrg(app, org, (q) => queueAttendantEvent(q, { callId, type: "claimed", userId: "u-1" }, T0));
+    const mine = await withSystem(app, (q) => q.many<{ seq: number; next_at: Date }>("select seq, next_at from attendant_call_events where call_id = $1 order by seq", [callId]));
+    expect(mine.map((row) => row.seq)).toEqual([1, 2]);
+    const leased = mine[0]?.next_at.getTime() ?? 0;
+    expect(leased).toBeGreaterThan(T0.getTime());
+    // Nada fica pronto antes do fim do voo do primeiro: o prazo do segundo (T0, vencido) não acorda ninguém.
+    expect((await nextAttendantEventAt(app))?.getTime()).toBe(leased);
   });
 
   it("falha sem conserto (sem conector) desiste na primeira", async () => {
