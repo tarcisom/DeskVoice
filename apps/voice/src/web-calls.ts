@@ -47,6 +47,9 @@ export interface WebCallPlayground {
   realEffects: boolean;
 }
 
+/** Um caminho de WebSocket de outra perna no mesmo servidor. Quem registra cuida do passe e do handshake. */
+export type UpgradeRoute = (request: IncomingMessage, socket: Duplex, head: Buffer, url: URL) => void;
+
 export interface WebCallsDeps {
   db: Db;
   clock: Clock;
@@ -59,6 +62,11 @@ export interface WebCallsDeps {
   log: Logger;
   /** Cada conversa iniciada, para o processo encerrá-la ao sair. */
   onSession(session: CallSession): void;
+  /**
+   * Caminhos de WebSocket de outras pernas neste mesmo servidor, sem porta nova: o socket do atendente
+   * (`/atendente`, `/voice-ws/atendente`, contrato §5.2). O Caddy já manda `/voice-ws*` para cá.
+   */
+  routes?: ReadonlyMap<string, UpgradeRoute>;
 }
 
 export interface WebCalls {
@@ -196,6 +204,8 @@ export async function startWebCalls(deps: WebCallsDeps): Promise<WebCalls> {
   http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on("error", (error) => log("error", "web call socket error", { error: error.message }));
     const url = new URL(request.url ?? "/", "http://voice");
+    const route = deps.routes?.get(url.pathname);
+    if (route) return route(request, socket, head, url);
     // Caminho que não é o da chamada: o token nem é olhado.
     if (!PATHS.has(url.pathname)) return refuseUpgrade(socket, 404, "Not Found");
     // Token ausente, errado ou já usado: nada de WebSocket.

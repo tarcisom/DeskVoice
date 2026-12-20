@@ -13,6 +13,7 @@ import WebSocket from "ws";
 import { openTestDbs } from "../../../packages/core/test/helpers";
 import { tasksOf } from "../../../packages/tools/test/helpers";
 import { DEFAULT_RECORDING_NOTICE } from "./call-session";
+import { silentLogger } from "./log";
 import { startVoiceServer, type VoiceServer } from "./server";
 import {
   approvalsOf,
@@ -29,12 +30,14 @@ import {
   manualEngine,
   pricedSimulatedEngine,
   secretKey,
+  sessionHarness,
   simulatedSpeechMs,
   testSchedule,
   type AgentOptions,
   type ManualEngine,
 } from "./testing/db";
 import { waitFor } from "./testing/helpers";
+import { startWebCalls, type UpgradeRoute } from "./web-calls";
 
 const { app, owner } = openTestDbs();
 const USER = "0c000000-0000-4000-8000-0000000000aa";
@@ -583,5 +586,41 @@ describe("chamada pelo navegador", { timeout: 120_000 }, () => {
     await waitFor(() => client.closed !== undefined, "the socket to be closed");
     expect(client.closed).toBe(4400);
     expect(made.manual.audioBytes).toBeLessThan(14 * 16_000);
+  });
+});
+
+describe("servidor web: caminhos do atendente", () => {
+  it("entrega /atendente e /voice-ws/atendente ao tratador registrado, com a query; os outros caminhos seguem iguais", async () => {
+    const harness = await sessionHarness(app);
+    const seen: string[] = [];
+    const record: UpgradeRoute = (_request, socket, _head, url) => {
+      seen.push(`${url.pathname}?${url.searchParams.get("ticket") ?? ""}`);
+      socket.destroy();
+    };
+    const web = await startWebCalls({
+      db: app,
+      clock: harness.clock,
+      session: harness.deps,
+      port: 0,
+      host: "127.0.0.1",
+      schedule: harness.timers.schedule,
+      now: harness.timers.now,
+      log: silentLogger,
+      onSession: () => undefined,
+      routes: new Map([
+        ["/atendente", record],
+        ["/voice-ws/atendente", record],
+      ]),
+    });
+    try {
+      for (const route of ["/atendente?ticket=a", "/voice-ws/atendente?ticket=b", "/voice-ws?token=nada"]) {
+        const client = new WebSocket(`ws://127.0.0.1:${web.port}${route}`);
+        await new Promise((resolve) => client.once("error", resolve).once("close", resolve));
+      }
+      expect(seen).toEqual(["/atendente?a", "/voice-ws/atendente?b"]);
+    } finally {
+      await web.close();
+      await harness.approvals.close();
+    }
   });
 });
