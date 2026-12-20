@@ -23,6 +23,7 @@
 import { enqueueTask, recordEvent, withOrg, type Clock, type Db } from "@deskvoice/core";
 import { randomUUID } from "node:crypto";
 import { trunkEndpointName, type AriClient } from "./ari";
+import type { AttendantRoom } from "./attendants";
 import type { AudioSocketConnection } from "./audiosocket";
 import { messageOf, type Logger } from "./log";
 import { CALLER_HANGUP, noticeUnansweredTransfer } from "./transfer-notice";
@@ -56,6 +57,11 @@ export interface ExpectedCall {
    * `agent` grava o dela.
    */
   ivr?: IvrJob;
+  /**
+   * A chamada é dos atendentes do AU, sem conversa: o número em `mode = 'attendants'` (`line`). Quem
+   * conecta o áudio entrega o transporte à sala (`attendants.ts`).
+   */
+  attendant?: { origin: "line" };
 }
 
 interface TrackedCall extends ExpectedCall {
@@ -96,7 +102,12 @@ export interface AsteriskCallsDeps {
   schedule?: Schedule;
   /** O `AUDIOSOCKET_UUID` da volta. Injetável para o teste saber qual conexão esperar. */
   newAudioId?: () => string;
+  /** A sala dos atendentes: transferência da IA (Tarefa 7) e o canal que sumiu sem áudio. */
+  attendants?: Pick<AttendantRoom, "ring" | "gone">;
 }
+
+/** O transporte de uma chamada do Asterisk: o da conversa, mais o desvio do áudio para a sala dos atendentes. */
+export type AsteriskTransport = KeypadTransport & { drained(): Promise<void>; tapAudio(handler: ((pcm: Buffer) => void) | null): void };
 
 /** As chamadas que o Asterisk tem em curso, do ponto de vista deste processo. */
 export class AsteriskCalls {
@@ -134,7 +145,7 @@ export class AsteriskCalls {
   }
 
   /** O AudioSocket conectou. Devolve o transporte da chamada, ou `null` se ninguém a esperava. */
-  attach(connection: AudioSocketConnection): { call: ExpectedCall; transport: KeypadTransport & { drained(): Promise<void> } } | null {
+  attach(connection: AudioSocketConnection): { call: ExpectedCall; transport: AsteriskTransport } | null {
     const call = this.byCall.get(connection.id);
     if (!call || call.attached) return null;
     call.attached = true;
@@ -143,6 +154,16 @@ export class AsteriskCalls {
     let current = connection;
     let playedBefore = 0;
     let audioHandler: ((pcm: Buffer) => void) | undefined;
+    let tap: ((pcm: Buffer) => void) | null = null;
+    let dispatching = false;
+    // Um só ouvinte no AudioSocket: a conversa (`onAudio`) ou, por cima dela, a sala (`tapAudio`).
+    // Só se liga no primeiro pedido, para o AudioSocket guardar o áudio até alguém ouvir.
+    const dispatch = (pcm: Buffer): void => (tap ?? audioHandler)?.(pcm);
+    const listen = (): void => {
+      if (dispatching) return;
+      dispatching = true;
+      current.onAudio(dispatch);
+    };
     let dtmfHandler: ((digit: string) => void) | undefined;
     const hangupHandlers: Array<() => void> = [];
     const watchClose = (on: AudioSocketConnection, handler: () => void): void =>
@@ -152,16 +173,20 @@ export class AsteriskCalls {
     call.swap = (next) => {
       playedBefore += current.spokenMs();
       current = next;
-      if (audioHandler) next.onAudio(audioHandler);
+      if (dispatching) next.onAudio(dispatch);
       if (dtmfHandler) next.onDtmf(dtmfHandler);
       for (const handler of hangupHandlers) watchClose(next, handler);
     };
-    const transport: KeypadTransport & { drained(): Promise<void> } = {
+    const transport: AsteriskTransport = {
       // `true` mesmo com a chave do agente desligada: quem decide pedir a volta é a conversa.
       canReturnFromTransfer: true,
       onAudio: (handler) => {
         audioHandler = handler;
-        current.onAudio(handler);
+        listen();
+      },
+      tapAudio: (handler) => {
+        tap = handler;
+        listen();
       },
       // A tecla chega em banda, pelo mesmo AudioSocket do áudio (a ARI não a entrega a canal fora da Stasis).
       onDtmf: (handler) => {
@@ -339,6 +364,7 @@ export class AsteriskCalls {
           await recordEvent(q, call.callId, "task_queued", { taskId: reviewId, kind: "review_call" }, clock.now());
         }
       });
+      if (call.attendant) await this.deps.attendants?.gone({ organizationId: call.organizationId, callId: call.callId, cause });
     } else if (call.endedAtAnswer) {
       // A ligação já terminou no atendimento (`transferDialed`): aqui só se esquece o canal.
       return;

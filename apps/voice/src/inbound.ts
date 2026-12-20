@@ -8,6 +8,7 @@ import {
   callRecordingOf,
   inboundLimitOf,
   loadIvrMenu,
+  openAttendantCall,
   organizationSuspended,
   recordEvent,
   SPEND_CAP_REACHED,
@@ -191,7 +192,7 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
 
   const outcome = await withOrg(db, route.organizationId, async (q) => {
     const number = route.phoneNumberId
-      ? await q.one<{ e164: string; mode: "ai" | "ivr"; ivr_menu_id: string | null }>("select e164, mode, ivr_menu_id from phone_numbers where id = $1", [route.phoneNumberId])
+      ? await q.one<{ e164: string; mode: "ai" | "ivr" | "attendants"; ivr_menu_id: string | null }>("select e164, mode, ivr_menu_id from phone_numbers where id = $1", [route.phoneNumberId])
       : null;
     if (await organizationSuspended(q)) return refuseUnavailable(q, clock, route, from, number?.e164 ?? dialed, exten, "organization_suspended");
     const cap = await spendCapReached(q, clock.now());
@@ -199,9 +200,11 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     // O menu por teclas atende no lugar do agente: lido aqui, dentro da organização, de uma vez.
     const menu = number?.mode === "ivr" && number.ivr_menu_id ? await loadIvrMenu(q, number.ivr_menu_id) : null;
     const ivr: IvrJob | null = menu ? { menu } : null;
-    const agent = !ivr && route.agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [route.agentId]) : null;
+    // O número toca direto para os atendentes do AU: sem agente, sem menu, sem recado.
+    const attendants = number?.mode === "attendants";
+    const agent = !ivr && !attendants && route.agentId ? await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [route.agentId]) : null;
     const to = number?.e164 ?? dialed;
-    let refusal: Refusal | null = ivr ? null : !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
+    let refusal: Refusal | null = ivr || attendants ? null : !agent ? "no_agent" : !agent.enabled ? "agent_disabled" : null;
     let limit = 0;
     // A caixa postal só entra onde não há quem atenda, e só com ela e a gravação da organização
     // ligadas (escolha 5A). Os recados têm o teto próprio: no teto, ocupado, como a conversa.
@@ -233,9 +236,10 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     const call = await q.one<{ id: string }>(
       `insert into calls (organization_id, agent_id, direction, channel, from_e164, to_e164, status, end_reason, started_at, ended_at, voicemail)
        values ($1, $2, 'inbound', 'phone', $3, $4, $5, $6, $7, $8, $9) returning id`,
-      [route.organizationId, ivr ? null : route.agentId, from, to, answered ? "ringing" : "refused", answered ? null : refusal, clock.now(), answered ? null : clock.now(), voicemail !== null],
+      [route.organizationId, ivr || attendants ? null : route.agentId, from, to, answered ? "ringing" : "refused", answered ? null : refusal, clock.now(), answered ? null : clock.now(), voicemail !== null],
     );
     if (!call) throw new Error("Inbound call was not created");
+    if (attendants && !refusal) await openAttendantCall(q, { callId: call.id, origin: "line" }, clock.now());
     if (refusal && !voicemail) {
       const overLimit = refusal === "inbound_limit_reached";
       await recordEvent(q, call.id, "call_refused", { reason: refusal, from, to, dialed: exten, ...(overLimit && { limit }), ...(voicemailOverLimit && { voicemail: true }) }, clock.now());
@@ -243,7 +247,7 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
       const dialedLabel = to ?? dialedTextOf(exten);
       if (!noticedLately) await panelNotice(q, clock, call.id, voicemailOverLimit ? VOICEMAIL_LIMIT_NOTICE(dialedLabel, limit) : NOTICE[refusal](dialedLabel, limit));
     }
-    return { callId: call.id, refusal, voicemail, ivr: refusal ? null : ivr, unavailable: null, unavailableReason: null };
+    return { callId: call.id, refusal, voicemail, ivr: refusal ? null : ivr, attendants: attendants && !refusal, unavailable: null, unavailableReason: null };
   });
 
   if (outcome.unavailable) {
@@ -272,10 +276,11 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
     callId: outcome.callId,
     channelId: channel.id,
     organizationId: route.organizationId,
-    agentId: outcome.ivr ? null : route.agentId,
+    agentId: outcome.ivr || outcome.attendants ? null : route.agentId,
     trunkId: route.trunkId,
     ...(outcome.voicemail && { voicemail: outcome.voicemail }),
     ...(outcome.ivr && { ivr: outcome.ivr }),
+    ...(outcome.attendants && { attendant: { origin: "line" as const } }),
   });
   try {
     // O dialplan abre o AudioSocket com este UUID: é ele que liga a conexão de áudio à chamada.
@@ -307,7 +312,7 @@ async function refuseUnavailable(
   exten: string,
   reason: UnavailableReason,
   capCents?: number,
-): Promise<{ callId: string; refusal: null; voicemail: null; ivr: null; unavailable: UnavailableJob; unavailableReason: UnavailableReason }> {
+): Promise<{ callId: string; refusal: null; voicemail: null; ivr: null; attendants: false; unavailable: UnavailableJob; unavailableReason: UnavailableReason }> {
   const agent = route.agentId ? await q.one<{ language: string | null }>("select language from agents where id = $1", [route.agentId]) : null;
   const call = await q.one<{ id: string }>(
     `insert into calls (organization_id, agent_id, direction, channel, from_e164, to_e164, status, end_reason, started_at, ended_at)
@@ -319,5 +324,5 @@ async function refuseUnavailable(
   if (reason === SPEND_CAP_REACHED && capCents !== undefined && !(await limitNoticedLately(q, clock, SPEND_CAP_REACHED))) {
     await panelNotice(q, clock, call.id, SPEND_CAP_NOTICE(to ?? dialedTextOf(exten), capCents));
   }
-  return { callId: call.id, refusal: null, voicemail: null, ivr: null, unavailable: { language: spokenLanguageOf(agent?.language) }, unavailableReason: reason };
+  return { callId: call.id, refusal: null, voicemail: null, ivr: null, attendants: false, unavailable: { language: spokenLanguageOf(agent?.language) }, unavailableReason: reason };
 }

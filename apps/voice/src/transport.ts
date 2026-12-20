@@ -47,6 +47,17 @@ export interface CallTransport {
    */
   readonly canReturnFromTransfer?: boolean;
   /**
+   * Desvia o áudio de quem ligou para outro ouvinte (a sala de espera e a ponte com o atendente) sem
+   * tirar o ouvinte de `onAudio`; `null` devolve. Só o transporte do Asterisk tem.
+   */
+  tapAudio?(handler: ((pcm: Buffer) => void) | null): void;
+  /**
+   * A transferência para os atendentes do AU (destino `attendants`): o áudio fica aberto, a sala toca e
+   * a promessa resolve quando um atendente conecta (`ANSWER`), quando ninguém pega (`returned`) ou
+   * quando quem ligou sai. Só o transporte do Asterisk tem (Tarefa 7).
+   */
+  holdForAttendants?(options: { signal?: AbortSignal }): Promise<TransferOutcome>;
+  /**
    * Aperta teclas no menu do outro lado e resolve quando o último tom saiu. Opcional: o canal que
    * não tem como mandar tom (a ligação pelo WhatsApp) não declara, e a ferramenta se recusa.
    */
