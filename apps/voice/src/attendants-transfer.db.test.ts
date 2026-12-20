@@ -3,7 +3,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { encryptSecret, withSystem } from "@deskvoice/core";
+import { encryptSecret, openAttendantCall, withOrg, withSystem } from "@deskvoice/core";
 import { loadTools } from "@deskvoice/tools";
 import type { VoiceEngine } from "@deskvoice/voice-engine";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -139,6 +139,33 @@ describe("a IA transfere para os atendentes", { timeout: 60_000 }, () => {
     // A ligação segue com a IA (`in_progress`), mas a espera acabou: pegar agora é 410, não 404.
     expect(await running.attendants.claim({ organizationId, callId, userId: "u-7" })).toEqual({ code: "call_ended" });
     expect(types(posted, callId)).not.toContain("claimed");
+  });
+
+  it("depois do returned_to_ai, uma segunda transferência da mesma ligação toca de novo, com seq novo, e o claim volta a valer", async () => {
+    const { organizationId, callId, timers, posted, manual, running } = await scene("ia-de-novo");
+    manual.emit("toolCall", transfer);
+    await waitFor(async () => (await kindsOf(app, callId)).includes("attendants_ringing"), "the room to ring");
+    timers.fire(ATTENDANT_RING_TIMEOUT_MS);
+    await waitFor(() => posted.some((b) => b.callId === callId && b.type === "returned_to_ai"), "returned_to_ai");
+    expect(await running.attendants.claim({ organizationId, callId, userId: "u-7" })).toEqual({ code: "call_ended" });
+    // A segunda transferência, pelo mesmo caminho do `holdForAttendants` do transporte do Asterisk: abre a chamada
+    // de atendente e a sala toca. O trecho de volta de hoje não oferece a ferramenta; o contrato já aceita.
+    const leg = { sendAudio: () => undefined, clearAudio: () => undefined, onHangup: () => undefined, hangup: async () => undefined, tapAudio: () => undefined };
+    await withOrg(app, organizationId, (q) => openAttendantCall(q, { callId, origin: "ai_transfer" }, new Date()));
+    const second = running.attendants.ring({ organizationId, callId, origin: "ai_transfer", leg });
+    await waitFor(() => posted.filter((b) => b.callId === callId && b.type === "ringing").length === 2, "the second ringing");
+    const claim = await running.attendants.claim({ organizationId, callId, userId: "u-7" });
+    expect("ticket" in claim).toBe(true);
+    await waitFor(() => posted.some((b) => b.callId === callId && b.type === "claimed"), "claimed");
+    expect(posted.filter((b) => b.callId === callId).map((b) => [b.seq, b.type])).toEqual([
+      [1, "ringing"],
+      [2, "returned_to_ai"],
+      [3, "ringing"],
+      [4, "claimed"],
+    ]);
+    expect(await running.attendants.state({ organizationId, callId })).toMatchObject({ status: "claimed", claimedBy: "u-7" });
+    await running.attendants.hangup({ organizationId, callId });
+    expect(await second).toBe("hung_up");
   });
 
   it("quem ligou desliga enquanto toca: a ligação termina e o AU recebe ended/caller_hangup", async () => {

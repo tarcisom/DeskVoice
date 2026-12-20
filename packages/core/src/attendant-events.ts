@@ -47,9 +47,17 @@ export interface DueAttendantEvent {
   body: AttendantEventBody;
 }
 
+/**
+ * Abre a chamada de atendente. Já aberta, nada muda, com uma exceção (emenda do contrato §5): o `returned_to_ai`
+ * fecha só aquela tentativa. A IA que transfere a mesma ligação de novo reabre a chamada (sem fim e sem dono), e o
+ * `next_seq` segue de onde parou: o AU deduplica por (callId, type, seq), e um seq reusado seria descartado lá. A
+ * origem e o `created_at` ficam os da primeira vez. Qualquer outro fim (`missed`, `ended`) continua final.
+ */
 export async function openAttendantCall(q: OrgQuery, input: { callId: string; origin: AttendantOrigin; requestedBy?: string | null }, at: Date): Promise<void> {
   await q.exec(
-    "insert into attendant_calls (organization_id, call_id, origin, requested_by, created_at) values ($1, $2, $3, $4, $5) on conflict (call_id) do nothing",
+    `insert into attendant_calls (organization_id, call_id, origin, requested_by, created_at) values ($1, $2, $3, $4, $5)
+     on conflict (call_id) do update set terminal_type = null, ended_reason = null, claimed_by = null, claimed_at = null
+      where attendant_calls.terminal_type = 'returned_to_ai' and excluded.origin = 'ai_transfer'`,
     [q.organizationId, input.callId, input.origin, input.requestedBy ?? null, at],
   );
 }
@@ -59,7 +67,8 @@ export async function openAttendantCall(q: OrgQuery, input: { callId: string; or
  * chamada não é de atendente ou o fim (evento terminal) já foi posto.
  *
  * Depois do fim, nada mais entra: nem outro fim, nem um evento do meio (um `claimed` ou `connected` que
- * perdeu a corrida para o `missed`/`ended` chegaria ao AU depois dele e reabriria a chamada lá). O
+ * perdeu a corrida para o `missed`/`ended` chegaria ao AU depois dele e reabriria a chamada lá). Só uma nova
+ * transferência da IA reabre, e só depois de `returned_to_ai` (`openAttendantCall`). O
  * `outbound_result` da saída da IA (`ai_outbound`) tem cadeado próprio (`result_queued`): a IA pode ter
  * passado a ligação aos atendentes, e o resultado da saída (posto pela `summarize_call` quando a parte
  * da IA acaba, em geral com a ponte ainda aberta) não impede o fim da ponte, nem o fim da ponte o impede.
