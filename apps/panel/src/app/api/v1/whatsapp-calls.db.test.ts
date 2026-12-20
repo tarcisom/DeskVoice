@@ -40,6 +40,7 @@ const voice = await startInternalApi({
     agentTestState: unused,
     // Indireto: um teste troca o canal por um sem token.
     whatsappCalls: { state: (input) => channel.state(input), connect: (input) => channel.connect(input), disconnect: (input) => channel.disconnect(input) },
+    attendants: { claim: unused, hangup: unused, state: unused },
   },
 });
 

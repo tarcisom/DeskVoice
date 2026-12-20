@@ -51,6 +51,7 @@ const voice = await startInternalApi({
     web: unused,
     stopRecording: unused,
     whatsappCalls: { state: unused, connect: unused, disconnect: unused },
+    attendants: { claim: unused, hangup: unused, state: unused },
     async runAgentTest(input) {
       const run = await startAgentTest(deps, input);
       if (!("runId" in run)) return run;

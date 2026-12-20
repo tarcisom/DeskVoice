@@ -34,6 +34,7 @@ const voice = await startInternalApi({
     web: unused,
     runAgentTest: unused,
     whatsappCalls: { state: unused, connect: unused, disconnect: unused },
+    attendants: { claim: unused, hangup: unused, state: unused },
     // A mesma ligação do `server.ts`.
     stopRecording: (input) => stopRecordingOfLiveCall(sessions, input),
     agentTestState: unused,
