@@ -737,7 +737,7 @@ describe("ligação pelo WhatsApp: sessão adotada de outro sistema", { timeout:
     const session = wacalls.paired(foreignName(), NUMBER.slice(1));
     const call = wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`);
     await waitFor(() => logged.some((entry) => entry.message === notOurs), "the call to be ignored");
-    expect(logged.find((entry) => entry.message === notOurs)?.level).toBe("info");
+    expect(logged.find((entry) => entry.message === notOurs)?.level).toBe("debug");
     expect(onlyListed()).toEqual(["GET /api/sessions"]);
     expect(callPaths(call)).toEqual([]);
     expect(call.status).toBe("ringing");
@@ -778,6 +778,25 @@ describe("ligação pelo WhatsApp: sessão adotada de outro sistema", { timeout:
     expect((await notificationsOf(app, organizationId))[0]?.body).toMatch(/nenhum agente atende esse número/);
     expect(callPaths(call)).toEqual([]);
     expect(call.status).toBe("ringing");
+  });
+
+  it("M3: a sessão de outro sistema fica lembrada por pouco tempo: as ligações seguintes nem pedem a lista, e o registro é de depuração", async () => {
+    const logged = await listenWithLog();
+    const session = wacalls.paired(foreignName(), NUMBER.slice(1));
+    const listed = () => wacalls.requests.filter((request) => request.method === "GET" && request.path === "/api/sessions").length;
+    const ignored = () => logged.filter((entry) => entry.message === notOurs);
+    wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => ignored().length >= 1, "the first call to be ignored");
+    wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => ignored().length >= 2, "the second call to be ignored");
+    expect(listed()).toBe(1);
+    // Passado o prazo, a próxima pergunta de novo (uma adoção nova passa a valer).
+    time.advance(30_001);
+    wacalls.ring(session, `${CALLER.slice(1)}@s.whatsapp.net`);
+    await waitFor(() => ignored().length >= 3, "the third call to be ignored");
+    expect(listed()).toBe(2);
+    expect(ignored().every((entry) => entry.level === "debug")).toBe(true);
+    expect(onlyListed().filter((line) => line !== "GET /api/sessions")).toEqual([]);
   });
 
   it("M2: o WaCalls recusa o atendimento da adotada: o aviso diz que a ligação ficou com o sistema integrado, sem mandar à Saúde", async () => {

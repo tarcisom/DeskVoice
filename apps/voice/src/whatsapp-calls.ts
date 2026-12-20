@@ -243,6 +243,13 @@ const NOTICE: Record<Refusal, (from: string, to: string, limit: number) => strin
  */
 export const CALLER_AUDIO_MIN_CONNECTED_MS = 10_000;
 
+/**
+ * Quanto tempo a sessão do WaCalls que não é desta instalação (nem própria, nem adotada por empresa
+ * ativa) fica lembrada: as ligações seguintes dela são ignoradas sem pedir a lista ao WaCalls nem
+ * consultar o banco. Curto, para uma adoção nova passar a valer logo.
+ */
+export const FOREIGN_SESSION_TTL_MS = 15_000;
+
 /** O dono que este processo dá a cada ligação que atende: é por ele que reconhece as suas no `call-list`. */
 const CLIENT_PREFIX = "deskvoice-call-";
 
@@ -283,6 +290,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
   // da volta do SSE podem trazer a mesma, e a recusada segue tocando (não sai do retrato). Sai daqui
   // quando some do retrato.
   const seen = new Set<string>();
+  // Sessão de outro sistema → até quando (relógio monotônico) ela vale como "não é nossa".
+  const foreign = new Map<string, number>();
+  const notOurs = (wacallsSession: string): false => {
+    log("debug", "WhatsApp call on a session that is not ours; not answering", { wacallsSession });
+    return false;
+  };
 
   function admit(event: { sessionId: string; id: string; peer: string; peerPhone?: string }): void {
     if (seen.has(event.id)) return;
@@ -402,13 +415,17 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
 
   /** Resolve `true` quando a conversa começou: dali em diante, quem tira a ligação de `live` é o fim dela. */
   async function take(event: { sessionId: string; id: string; peer: string; peerPhone?: string }, entry: Live): Promise<boolean> {
+    const until = foreign.get(event.sessionId);
+    if (until !== undefined && until > deps.now()) return notOurs(event.sessionId);
     const session = (await wacallsListSessions(options)).find((candidate) => candidate.id === event.sessionId);
     const own = organizationOfSession(session?.name);
     const adopted = own || !session?.name ? null : await organizationOfAdoptedSession(db, session.name);
     const organizationId = own ?? adopted;
     if (!organizationId) {
-      log("info", "WhatsApp call on a session that is not ours; not answering", { wacallsSession: event.sessionId });
-      return false;
+      const now = deps.now();
+      for (const [id, expires] of foreign) if (expires <= now) foreign.delete(id);
+      foreign.set(event.sessionId, now + FOREIGN_SESSION_TTL_MS);
+      return notOurs(event.sessionId);
     }
     // O número conectado é o destino: é por ele que a ligação conta no teto das recebidas.
     const to = phoneOfJid(session?.jid);
