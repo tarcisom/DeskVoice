@@ -33,7 +33,17 @@ export type OutboundInput =
  * na hora de discar, como em qualquer ligação de saída. Só o processo de voz passa o campo
  * (`call-backs.ts`); a API interna não o aceita.
  */
-export async function startOutboundCall(deps: OutboundDeps, input: OutboundInput): Promise<OutboundResult> {
+export interface OutboundHooks {
+  /**
+   * A chamada foi criada e a política deixou: roda antes do `originate`. A sala dos atendentes registra
+   * a saída do atendente aqui, para o canal que cai ou atende logo de cara já a encontrar (o
+   * `ChannelDestroyed` e o AudioSocket podem chegar antes da resposta do `originate`). Se o `originate`
+   * falhar, o `channelDestroyed` abaixo a tira da sala e invalida o passe.
+   */
+  beforeDial?(callId: string): void;
+}
+
+export async function startOutboundCall(deps: OutboundDeps, input: OutboundInput, hooks: OutboundHooks = {}): Promise<OutboundResult> {
   const { db, ari, clock, log } = deps;
   const attendant = "mode" in input ? input : null;
   const agentId = "agentId" in input ? input.agentId : null;
@@ -107,6 +117,7 @@ export async function startOutboundCall(deps: OutboundDeps, input: OutboundInput
         ? { attendant: { origin: "ai_outbound" as const } }
         : {}),
   });
+  hooks.beforeDial?.(callId);
   try {
     await ari.originate({
       // A linha com endereço de saída (a da Twilio) disca o E.164 com `+` (#675).

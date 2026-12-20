@@ -328,11 +328,17 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
           input.mode === "attendant" && input.requestedBy
             ? { organizationId: input.organizationId, toE164: input.toE164, mode: "attendant", requestedBy: input.requestedBy }
             : { organizationId: input.organizationId, toE164: input.toE164, agentId: input.agentId ?? "", ...(input.requestedBy && { requestedBy: input.requestedBy }) };
-        const started = await startOutboundCall({ db, ari, clock, calls, log }, call);
-        if (!("callId" in started) || !("mode" in call)) return started;
-        // O passe vale já: o navegador ouve `ringing` até atenderem. Se o canal cair antes desta linha
-        // (raro: o originate acabou de voltar), o `gone` não acha a chamada viva e só grava o evento.
-        return { ...started, ...attendants.expectOutbound({ organizationId: call.organizationId, callId: started.callId, userId: call.requestedBy }) };
+        // A saída do atendente entra na sala antes do `originate` (o canal pode cair ou atender antes de ele
+        // voltar). O passe vale já: o navegador ouve `ringing` até atenderem. Se o `originate` falhar, a
+        // sala a esquece e o passe deixa de valer; o AU recebe o erro.
+        let pass: { ticket: string; expiresInSeconds: number } | undefined;
+        const started = await startOutboundCall(
+          { db, ari, clock, calls, log },
+          call,
+          "mode" in call ? { beforeDial: (callId) => (pass = attendants.expectOutbound({ organizationId: call.organizationId, callId, userId: call.requestedBy })) } : {},
+        );
+        if (!("callId" in started) || !pass) return started;
+        return { ...started, ...pass };
       },
       attendants: {
         claim: async (input) => {

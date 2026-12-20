@@ -94,6 +94,11 @@ function attendantSocket(port: number, ticket: string) {
 
 const TO = "+5531988887777";
 
+async function internal(port: number, route: string, body: unknown): Promise<{ status: number; body: unknown }> {
+  const response = await fetch(`http://127.0.0.1:${port}${route}`, { method: "POST", headers: { "x-internal-token": "t", "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { status: response.status, body: await response.json() };
+}
+
 describe("o atendente liga pelo navegador", { timeout: 60_000 }, () => {
   it("cause_txt vira o status do contrato", () => {
     expect(outboundStatusOf("User busy")).toBe("busy");
@@ -158,6 +163,52 @@ describe("o atendente liga pelo navegador", { timeout: 60_000 }, () => {
     ari.emit({ type: "ChannelDestroyed", channel: { id: started.callId }, cause_txt: "Normal Clearing" });
     await waitFor(() => posted.some((b) => b.callId === started.callId && b.type === "ended"), "ended");
     expect(posted.find((b) => b.callId === started.callId && b.type === "ended")).toMatchObject({ reason: "attendant_hangup" });
+  });
+
+  it("pela API interna: a saída entra na sala antes do originate, e o canal que cai logo de cara a encerra", async () => {
+    const { organizationId, running, ari, posted } = await outboundScene("saida-cedo");
+    const original = ari.originate.bind(ari);
+    const seen: Array<unknown> = [];
+    // O canal cai antes de o originate voltar (a operadora recusou na hora): a sala já precisa conhecer a chamada.
+    ari.originate = async (params) => {
+      seen.push(await running.attendants.state({ organizationId, callId: params.channelId ?? "" }));
+      await original(params);
+      ari.emit({ type: "ChannelDestroyed", channel: { id: params.channelId ?? "" }, cause_txt: "User busy" });
+    };
+    const response = await internal(running.internalPort, "/calls/outbound", { organizationId, toE164: TO, mode: "attendant", requestedBy: "u-9" });
+    expect(response.status).toBe(200);
+    const { callId, ticket } = response.body as { callId: string; ticket: string };
+    expect(seen).toEqual([{ callId, status: "ringing", claimedBy: "u-9", endedReason: null }]);
+    await waitFor(() => posted.some((b) => b.callId === callId && b.type === "ended"), "ended at the AU");
+    // Nada ficou na sala: o estado é o do banco, e o passe não abre mais o socket.
+    expect(await running.attendants.state({ organizationId, callId })).toMatchObject({ status: "ended" });
+    expect(await attendantSocket(running.webPort, ticket).closed).toBe(4401);
+  });
+
+  it("pela API interna: o originate falha, a sala esquece a saída, o passe não vale e o AU recebe o erro", async () => {
+    const { organizationId, running, ari } = await outboundScene("saida-falha");
+    let ticket: string | undefined;
+    const original = ari.originate.bind(ari);
+    ari.originate = async () => {
+      throw new Error("Allocation failed");
+    };
+    const response = await internal(running.internalPort, "/calls/outbound", { organizationId, toE164: TO, mode: "attendant", requestedBy: "u-9" });
+    ari.originate = original;
+    expect(response.status).toBe(409);
+    expect(response.body).toMatchObject({ code: "originate_failed" });
+    const call = await withSystem(app, (q) => q.one<{ id: string }>("select id from calls where organization_id = $1", [organizationId]));
+    const callId = call?.id ?? "";
+    expect(await callOf(app, callId)).toMatchObject({ status: "failed" });
+    expect(await running.attendants.state({ organizationId, callId })).toMatchObject({ status: "ended" });
+    // O passe que a sala chegou a emitir antes do originate foi revogado junto.
+    const failing = await startOutboundCall(
+      { db: app, ari: { ...ari, originate: async () => Promise.reject(new Error("Allocation failed")) }, clock: fakeClock(), calls: running.calls, log: silentLogger },
+      { organizationId, toE164: TO, mode: "attendant", requestedBy: "u-9" },
+      { beforeDial: (id) => (ticket = running.attendants.expectOutbound({ organizationId, callId: id, userId: "u-9" }).ticket) },
+    );
+    expect(failing).toMatchObject({ code: "originate_failed" });
+    if (!ticket) throw new Error("no ticket issued before the originate");
+    expect(await attendantSocket(running.webPort, ticket).closed).toBe(4401);
   });
 
   it("a política barra: recusa com o código do motor e nenhuma discagem", async () => {
