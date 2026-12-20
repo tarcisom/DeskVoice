@@ -58,10 +58,12 @@ export interface ExpectedCall {
    */
   ivr?: IvrJob;
   /**
-   * A chamada é dos atendentes do AU, sem conversa: o número em `mode = 'attendants'` (`line`). Quem
-   * conecta o áudio entrega o transporte à sala (`attendants.ts`).
+   * A chamada é dos atendentes do AU. `line`: o número em `mode = 'attendants'`, sem conversa; quem
+   * conecta o áudio entrega o transporte à sala (`attendants.ts`). `attendant_outbound`: a saída do
+   * atendente pelo navegador; o áudio que conecta (atenderam) vai à sala. `ai_outbound`: a saída da IA
+   * pedida pelo AU, que segue o caminho do agente. Nas três, o canal que some sem áudio avisa a sala (`gone`).
    */
-  attendant?: { origin: "line" };
+  attendant?: { origin: "line" } | { origin: "attendant_outbound"; userId: string } | { origin: "ai_outbound" };
 }
 
 interface TrackedCall extends ExpectedCall {

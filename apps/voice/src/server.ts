@@ -167,6 +167,11 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
         void attendants.ring({ organizationId: call.organizationId, callId: call.callId, origin: "line", leg: transport });
         return;
       }
+      // A saída do atendente: atenderam, e a sala liga o áudio ao navegador dele.
+      if (call.attendant?.origin === "attendant_outbound") {
+        attendants.answered({ callId: call.callId, leg: transport });
+        return;
+      }
       if (call.unavailable) {
         void playUnavailable(transport, { callId: call.callId, ...call.unavailable }, log);
         return;

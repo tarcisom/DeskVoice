@@ -48,6 +48,10 @@ export interface AttendantRoom {
   hangup(input: { organizationId: string; callId: string }): Promise<{ ok: true } | { code: "call_not_found" }>;
   /** O canal sumiu sem o áudio ter conectado (`AsteriskCalls.channelDestroyed`). */
   gone(input: { organizationId: string; callId: string; cause?: string }): Promise<void>;
+  /** O atendente pediu a saída (§5.1 outbound, modo attendant): o passe já vale; o navegador ouve `ringing` até atenderem. */
+  expectOutbound(input: { organizationId: string; callId: string; userId: string }): { ticket: string; expiresInSeconds: number };
+  /** A pessoa chamada atendeu: o AudioSocket da saída conectou. */
+  answered(input: { callId: string; leg: AttendantLeg }): void;
   /** O estado para o AU (§5.1 `GET /voice/calls/{callId}`, desvio 6). `null`: não é chamada de atendente. */
   state(input: { organizationId: string; callId: string }): Promise<AttendantCallState | null>;
   upgrade: UpgradeRoute;
@@ -62,12 +66,22 @@ interface RoomCall {
   leg?: AttendantLeg;
   socket?: AttendantSocket;
   claimedBy?: string;
+  /** A saída que o atendente desligou antes de atenderem: o `gone` que vem depois diz `attendant_hangup`. */
+  hungUpByAttendant?: boolean;
   cancelTimer: () => void;
   stopRing: () => void;
   settle: (outcome: RingOutcome) => void;
 }
 
 const ENDED_STATUSES = new Set(["completed", "failed", "refused", "transferred"]);
+
+/** O `cause_txt` do `ChannelDestroyed` de uma saída que não atendeu, no vocabulário do §5.2/§5.3. */
+export function outboundStatusOf(cause?: string): "no_answer" | "busy" | "failed" {
+  const text = (cause ?? "").toLowerCase();
+  if (text.includes("busy")) return "busy";
+  if (text.includes("no answer") || text.includes("no user responding") || text.includes("normal clearing")) return "no_answer";
+  return "failed";
+}
 
 export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
   const { db, clock, schedule, now, log, tickets } = deps;
@@ -96,7 +110,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
     cycle();
   }
 
-  /** Fecha a linha (origem `line`): `calls` e `call_ended`, uma vez. */
+  /** Fecha a chamada sem conversa (a linha, `line`, e a saída do atendente): `calls` e `call_ended`, uma vez. */
   async function closeLineCall(q: OrgQuery, callId: string, status: "completed" | "failed", reason: string): Promise<void> {
     const closed = await q.one<{ started_at: Date }>(
       "update calls set status = $2, end_reason = $3, ended_at = $4 where id = $1 and ended_at is null returning started_at",
@@ -163,6 +177,16 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
   async function unanswered(call: RoomCall): Promise<void> {
     if (call.state !== "ringing") return;
     forget(call);
+    if (call.origin === "attendant_outbound") {
+      // Atenderam, e o navegador do atendente não conectou no prazo do passe: a ligação cai.
+      call.socket?.end("failed", "failed");
+      await write(call, "attendant never connected", async (q) => {
+        await queue(q, call.callId, "ended", { userId: call.claimedBy ?? null, reason: "failed" });
+        await closeLineCall(q, call.callId, "failed", "attendants_unanswered");
+      });
+      await call.leg?.hangup().catch((error: unknown) => log("error", "could not hang up an outbound call nobody bridged", { callId: call.callId, error: messageOf(error) }));
+      return;
+    }
     call.socket?.end("no_answer", "no_answer");
     const leg = call.leg;
     if (call.origin === "line" && leg) {
@@ -195,7 +219,8 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         await queue(q, call.callId, "missed", { reason: "caller_hangup" });
         await closeLineCall(q, call.callId, "failed", "caller_hangup");
       } else {
-        await queue(q, call.callId, "ended", { reason: "caller_hangup" });
+        await queue(q, call.callId, "ended", { userId: call.claimedBy ?? null, reason: "caller_hangup" });
+        if (call.origin === "attendant_outbound") await closeLineCall(q, call.callId, "failed", "caller_hangup");
       }
     });
     call.settle("caller_left");
@@ -279,6 +304,12 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         const row = await withOrg(db, organizationId, (q) => q.one<{ status: string }>("select status from calls where id = $1", [callId]));
         return row && ENDED_STATUSES.has(row.status) ? { ok: true } : { code: "call_not_found" };
       }
+      if (call.state === "dialing") {
+        // A saída ainda toca na outra ponta: derruba o canal; o `gone` dele fecha a chamada.
+        call.hungUpByAttendant = true;
+        await deps.hangupChannel(callId);
+        return { ok: true };
+      }
       if (call.state === "bridged") {
         finishBridge(call, "completed", "attendant_hangup");
         return { ok: true };
@@ -289,7 +320,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         call.socket?.end("failed", "attendant_hangup");
         await write(call, "attendant hangup while ringing", async (q) => {
           await queue(q, callId, "ended", { userId: call.claimedBy ?? null, reason: "attendant_hangup" });
-          if (call.origin === "line") await closeLineCall(q, callId, "failed", "attendant_hangup");
+          if (call.origin === "line" || call.origin === "attendant_outbound") await closeLineCall(q, callId, "failed", "attendant_hangup");
         });
         await call.leg?.hangup().catch((error: unknown) => log("error", "could not hang up a ringing call", { callId, error: messageOf(error) }));
         call.settle("hung_up");
@@ -297,11 +328,50 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
       return { ok: true };
     },
 
-    async gone({ organizationId, callId }) {
-      // Só a linha passa por aqui nesta tarefa: quem ligou desistiu antes de o áudio conectar.
+    expectOutbound({ organizationId, callId, userId }) {
+      const call: RoomCall = {
+        organizationId,
+        callId,
+        origin: "attendant_outbound",
+        state: "dialing",
+        claimedBy: userId,
+        cancelTimer: () => undefined,
+        stopRing: () => undefined,
+        settle: () => undefined,
+      };
+      live.set(callId, call);
+      return tickets.issue({ callId, organizationId, userId });
+    },
+
+    answered({ callId, leg }) {
+      const call = live.get(callId);
+      if (!call || call.state !== "dialing") {
+        void leg.hangup().catch((error: unknown) => log("error", "could not hang up an outbound call nobody expects", { callId, error: messageOf(error) }));
+        return;
+      }
+      call.leg = leg;
+      call.state = "ringing";
+      leg.tapAudio(() => undefined);
+      leg.onHangup(() => callerLeft(call));
+      if (call.socket) return bridge(call);
+      // Atenderam antes de o navegador conectar: espera o passe vencer, e desiste.
+      call.cancelTimer = schedule(() => void unanswered(call), ATTENDANT_TICKET_TTL_SECONDS * 1000);
+    },
+
+    async gone({ organizationId, callId, cause }) {
+      // O canal sumiu sem o áudio ter conectado: quem ligou desistiu (`line`), ou a saída não atendeu.
+      const call = live.get(callId);
+      const status = outboundStatusOf(cause);
+      const byAttendant = call?.hungUpByAttendant === true;
+      if (call) {
+        forget(call);
+        call.socket?.end(byAttendant ? "completed" : status, byAttendant ? "attendant_hangup" : status);
+      }
       await withOrg(db, organizationId, async (q) => {
-        const row = await q.one<{ origin: AttendantOrigin }>("select origin from attendant_calls where call_id = $1", [callId]);
+        const row = await q.one<{ origin: AttendantOrigin; requested_by: string | null }>("select origin, requested_by from attendant_calls where call_id = $1", [callId]);
         if (row?.origin === "line") await queue(q, callId, "missed", { reason: "caller_hangup" });
+        if (row?.origin === "attendant_outbound") await queue(q, callId, "ended", { userId: row.requested_by, reason: byAttendant ? "attendant_hangup" : status });
+        if (row?.origin === "ai_outbound") await queue(q, callId, "outbound_result", { userId: row.requested_by, reason: status });
       }).catch((error: unknown) => log("error", "could not record a gone attendant call", { callId, error: messageOf(error) }));
     },
 
@@ -313,7 +383,10 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
       }
       const row = await withOrg(db, organizationId, (q) =>
         q.one<{ claimed_by: string | null; terminal_type: string | null; ended_reason: string | null; status: string; end_reason: string | null }>(
-          "select ac.claimed_by, ac.terminal_type, ac.ended_reason, c.status, c.end_reason from attendant_calls ac join calls c on c.id = ac.call_id where ac.call_id = $1",
+          // Na saída do atendente, o dono é quem pediu (`requested_by`), mesmo sem `claim`.
+          `select coalesce(ac.claimed_by, case when ac.origin = 'attendant_outbound' then ac.requested_by end) as claimed_by,
+                  ac.terminal_type, ac.ended_reason, c.status, c.end_reason
+             from attendant_calls ac join calls c on c.id = ac.call_id where ac.call_id = $1`,
           [callId],
         ),
       );
@@ -338,6 +411,10 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         attendant.onHangup(() => {
           if (call.socket !== attendant) return;
           if (call.state === "bridged") finishBridge(call, "completed", "attendant_hangup");
+          else if (call.state === "dialing") {
+            call.hungUpByAttendant = true;
+            void deps.hangupChannel(call.callId).catch((error: unknown) => log("error", "could not hang up the outbound channel", { callId: call.callId, error: messageOf(error) }));
+          }
         });
         if (call.state === "bridged") wire(call);
         else if (call.state === "ringing") bridge(call);
@@ -352,9 +429,13 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         call.socket?.end("failed", "shutdown");
         await write(call, "shutdown", async (q) => {
           await queue(q, call.callId, "ended", { userId: call.claimedBy ?? null, reason: "shutdown" });
-          if (call.origin === "line") await closeLineCall(q, call.callId, wasBridged ? "completed" : "failed", "shutdown");
+          if (call.origin === "line" || call.origin === "attendant_outbound") await closeLineCall(q, call.callId, wasBridged ? "completed" : "failed", "shutdown");
         });
-        if (wasBridged || call.origin === "line") await call.leg?.hangup().catch((error: unknown) => log("error", "could not hang up on shutdown", { callId: call.callId, error: messageOf(error) }));
+        if (wasBridged || call.origin === "line" || call.origin === "attendant_outbound") await call.leg?.hangup().catch((error: unknown) => log("error", "could not hang up on shutdown", { callId: call.callId, error: messageOf(error) }));
+        // A saída que ainda toca na outra ponta não tem perna: derruba o canal.
+        if (!call.leg && call.origin === "attendant_outbound") {
+          await deps.hangupChannel(call.callId).catch((error: unknown) => log("error", "could not hang up a dialing call on shutdown", { callId: call.callId, error: messageOf(error) }));
+        }
         call.settle("caller_left");
       }
       wss.close();

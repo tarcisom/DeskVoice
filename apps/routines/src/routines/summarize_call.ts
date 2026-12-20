@@ -1,4 +1,4 @@
-import { enqueueTask, playgroundForCall, withOrg, type CallStatus, type OrgQuery } from "@deskvoice/core";
+import { enqueueTask, playgroundForCall, queueAttendantEvent, withOrg, type CallStatus, type OrgQuery } from "@deskvoice/core";
 import { hasWhatsAppConnector } from "@deskvoice/tools";
 import {
   ANALYSIS_SETTING,
@@ -143,6 +143,12 @@ const routine: Routine = {
           await enqueueTask(q, { kind: "transcribe_call", payload: {}, callId });
           return;
         }
+      }
+      // Ligação de saída da IA pedida pelo AU (§5.3 `outbound_result`): o resultado vai com o resumo pronto.
+      // `queueAttendantEvent` trava pelo fim da chamada: o retry desta rotina não manda de novo.
+      const attendant = await q.one<{ origin: string; requested_by: string | null }>("select origin, requested_by from attendant_calls where call_id = $1", [callId]);
+      if (attendant?.origin === "ai_outbound") {
+        await queueAttendantEvent(q, { callId, type: "outbound_result", userId: attendant.requested_by, reason: call.end_reason ?? call.status }, deps.clock.now());
       }
       await notifyOwner(q, callId, deps.clock.now());
       // O resumo como nota no CRM, quando a organização ligou essa opção. Não espera a leitura: só leva o resumo.
