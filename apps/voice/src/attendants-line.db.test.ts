@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { openTestDbs } from "../../../packages/core/test/helpers";
 import { ATTENDANT_FRAME_BYTES } from "./attendant-audio";
-import { ATTENDANT_RING_TIMEOUT_MS } from "./attendants";
+import { ATTENDANT_GRACE_MS, ATTENDANT_RING_TIMEOUT_MS } from "./attendants";
 import { startVoiceServer, type VoiceServer } from "./server";
 import { callOf, createOrganization, createPhoneNumber, createTrunk, fakeAri, fakeClock, kindsOf, secretKey, testSchedule } from "./testing/db";
 import { fakeAsterisk, waitFor, type FakeAsterisk } from "./testing/helpers";
@@ -167,6 +167,70 @@ describe("linha que toca direto para os atendentes", { timeout: 60_000 }, () => 
     await waitFor(() => fresh.frames.length > 0, "audio on the new socket");
     expect(asterisk.closed).toBe(false);
     expect(await running.attendants.claim({ organizationId, callId, userId: "u-2" })).toEqual({ code: "already_claimed" });
+  });
+
+  it("o socket cai sem hangup (recarregou a página): a ligação segue no sinal de espera, o atendente pede de novo e o áudio volta", async () => {
+    const { organizationId, callId, asterisk, running, timers, posted } = await scene("linha-cai-volta");
+    const first = await running.attendants.claim({ organizationId, callId, userId: "u-1" });
+    if (!("ticket" in first)) throw new Error("claim refused");
+    const old = attendantSocket(running.webPort, first.ticket);
+    await waitFor(() => old.texts.some((text) => text.type === "connected"), "connected");
+    const before = asterisk.frames.length;
+    old.ws.terminate();
+    await waitFor(() => timers.held().includes(ATTENDANT_GRACE_MS), "the grace period");
+    // Quem ligou não cai: ouve o sinal de espera (425 Hz) pelo mesmo AudioSocket.
+    await waitFor(() => asterisk.frames.slice(before).some((frame) => frame.type === 0x10 && frame.payload.some((byte) => byte !== 0)), "the hold tone");
+    expect(asterisk.closed).toBe(false);
+    expect(await running.attendants.state({ organizationId, callId })).toEqual({ callId, status: "connected", claimedBy: "u-1", endedReason: null });
+    expect(await running.attendants.claim({ organizationId, callId, userId: "u-2" })).toEqual({ code: "already_claimed" });
+    const again = await running.attendants.claim({ organizationId, callId, userId: "u-1" });
+    if (!("ticket" in again)) throw new Error(`second claim refused: ${again.code}`);
+    const fresh = attendantSocket(running.webPort, again.ticket);
+    await waitFor(() => fresh.texts.some((text) => text.type === "connected"), "connected again");
+    expect(timers.held()).not.toContain(ATTENDANT_GRACE_MS);
+    asterisk.sendAudio(20);
+    await waitFor(() => fresh.frames.some((frame) => frame.length === ATTENDANT_FRAME_BYTES), "audio on the new socket");
+    expect(asterisk.closed).toBe(false);
+    // Só a mensagem hangup desliga.
+    fresh.ws.send(JSON.stringify({ type: "hangup" }));
+    expect(await fresh.closed).toBe(1000);
+    await waitFor(async () => (await callOf(app, callId)).status === "completed", "the call to complete");
+    expect(await callOf(app, callId)).toMatchObject({ end_reason: "attendant_hangup" });
+    await waitFor(() => types(posted, callId).includes("ended"), "ended at the AU");
+    expect(types(posted, callId)).toEqual(["ringing", "claimed", "connected", "ended"]);
+  });
+
+  it("o socket cai e o atendente não volta em 15 s: a ligação termina com attendant_lost", async () => {
+    const { organizationId, callId, asterisk, running, timers, posted } = await scene("linha-cai-some");
+    const claim = await running.attendants.claim({ organizationId, callId, userId: "u-1" });
+    if (!("ticket" in claim)) throw new Error("claim refused");
+    const browser = attendantSocket(running.webPort, claim.ticket);
+    await waitFor(() => browser.texts.some((text) => text.type === "connected"), "connected");
+    browser.ws.close(1001);
+    await waitFor(() => timers.held().includes(ATTENDANT_GRACE_MS), "the grace period");
+    expect(asterisk.closed).toBe(false);
+    timers.fire(ATTENDANT_GRACE_MS);
+    await waitFor(() => asterisk.closed, "the caller to be hung up");
+    await waitFor(async () => (await callOf(app, callId)).status === "completed", "the call to complete");
+    expect(await callOf(app, callId)).toMatchObject({ status: "completed", end_reason: "attendant_lost" });
+    await waitFor(() => types(posted, callId).includes("ended"), "ended at the AU");
+    expect(posted.find((body) => body.callId === callId && body.type === "ended")).toMatchObject({ userId: "u-1", reason: "attendant_lost" });
+    expect(await running.attendants.state({ organizationId, callId })).toEqual({ callId, status: "ended", claimedBy: "u-1", endedReason: "attendant_lost" });
+  });
+
+  it("o socket substituído (4409) não desliga nem abre o prazo de volta", async () => {
+    const { organizationId, callId, asterisk, running, timers } = await scene("linha-4409");
+    const first = await running.attendants.claim({ organizationId, callId, userId: "u-1" });
+    if (!("ticket" in first)) throw new Error("claim refused");
+    const old = attendantSocket(running.webPort, first.ticket);
+    await waitFor(() => old.texts.some((text) => text.type === "connected"), "connected");
+    const again = await running.attendants.claim({ organizationId, callId, userId: "u-1" });
+    if (!("ticket" in again)) throw new Error("second claim refused");
+    const fresh = attendantSocket(running.webPort, again.ticket);
+    expect(await old.closed).toBe(4409);
+    await waitFor(() => fresh.texts.some((text) => text.type === "connected"), "connected again");
+    expect(timers.held()).not.toContain(ATTENDANT_GRACE_MS);
+    expect(asterisk.closed).toBe(false);
   });
 
   it("estado da chamada: tocando, com dono, encerrada; e null para o que não é de atendente", async () => {

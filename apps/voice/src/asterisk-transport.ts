@@ -372,6 +372,8 @@ export class AsteriskCalls {
         const ended = await q.exec("update calls set status = 'failed', end_reason = 'no_answer', ended_at = $2 where id = $1 and status = 'ringing'", [call.callId, clock.now()]);
         if (ended === 1) {
           await recordEvent(q, call.callId, "call_ended", { status: "failed", reason: "no_answer", cause: cause ?? null }, clock.now());
+          // A saída do atendente não tem agente nem conversa: quem acompanha é o atendente, no AU (`ended`).
+          if (call.attendant?.origin === "attendant_outbound") return;
           // Este fim não passa por `finish`: a revisão é enfileirada aqui. Na religação, é ela quem grava
           // o "não atendida" na ligação original e decide a reserva; nas outras, não há caso a abrir.
           const reviewId = await enqueueTask(q, { kind: "review_call", payload: {}, callId: call.callId, runAt: clock.now() });

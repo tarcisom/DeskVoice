@@ -537,6 +537,7 @@ const timeline: TimelineDictionary = {
     pipeline_piece_test_only: "Una pieza del pipeline del agente es la simulada, que solo sirve para las pruebas, y la llamada no comenzó.",
     attendants_unanswered: "Ningún agente atendió la llamada en 30 segundos.",
     attendant_hangup: "El agente colgó.",
+    attendant_lost: "La conexión del agente se cayó y no volvió en 15 segundos.",
   },
 };
 

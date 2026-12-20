@@ -7,6 +7,10 @@ import { messageOf, type Logger } from "./log";
  * (640 bytes), nos dois sentidos. Texto: `{type:"hangup"}` e `{type:"mute",on}` vêm do navegador;
  * `{type:"ringing"}`, `{type:"connected"}` e `{type:"ended",status,reason}` vão para ele.
  * Teto de fluxo: 2× o tempo real, com 5 s de rajada (como `web-calls.ts`, na taxa de 16 kHz).
+ *
+ * Só a mensagem `hangup` é "o atendente desligou" (`onHangup`). O socket que cai sem ela (página
+ * recarregada, rede, ou o 4400 de quem quebrou o protocolo) é "o atendente sumiu" (`onLost`): a sala
+ * segura a ligação por um tempo, à espera de ele voltar (§5.2).
  */
 export const CLOSE_ATTENDANT_BAD_REQUEST = 4400;
 export const CLOSE_ATTENDANT_UNAUTHORIZED = 4401;
@@ -22,20 +26,24 @@ export type AttendantEndStatus = "completed" | "no_answer" | "busy" | "failed" |
 export interface AttendantSocket {
   onAudio(handler: (frame16k: Buffer) => void): void;
   sendAudio(frame16k: Buffer): void;
+  /** O atendente mandou `{type:"hangup"}`. */
   onHangup(handler: () => void): void;
+  /** O socket caiu sem `hangup` (nem `end`/`supersede` daqui). */
+  onLost(handler: () => void): void;
   muted(): boolean;
   ringing(): void;
   connected(): void;
   end(status: AttendantEndStatus, reason: string): void;
-  /** Fecha com 4409 sem avisar `onHangup`: outro socket do mesmo atendente assume a chamada. */
+  /** Fecha com 4409 sem avisar `onHangup` nem `onLost`: outro socket do mesmo atendente assume a chamada. */
   supersede(): void;
 }
 
 export function createAttendantSocket(socket: WebSocket, options: { now: () => number; log: Logger; callId: string }): AttendantSocket {
   let audioHandler: ((frame: Buffer) => void) | undefined;
-  const hangupHandlers: Array<() => void> = [];
+  const handlers = { hangup: [] as Array<() => void>, lost: [] as Array<() => void> };
   let mute = false;
-  let left = false;
+  // O que o socket já anunciou (uma vez só): desligou, sumiu, ou foi substituído (nenhum dos dois).
+  let announced: "hangup" | "lost" | "superseded" | null = null;
   let ended = false;
   const openedAt = options.now();
   let received = 0;
@@ -43,16 +51,16 @@ export function createAttendantSocket(socket: WebSocket, options: { now: () => n
   const text = (message: object): void => {
     if (open()) socket.send(JSON.stringify(message));
   };
-  const leave = (): void => {
-    if (left) return;
-    left = true;
-    for (const handler of hangupHandlers) handler();
+  const announce = (what: "hangup" | "lost"): void => {
+    if (announced !== null) return;
+    announced = what;
+    for (const handler of handlers[what]) handler();
   };
   const reject = (why: string): void => {
     options.log("error", "attendant socket closed for breaking the protocol", { callId: options.callId, why });
     ended = true;
     socket.close(CLOSE_ATTENDANT_BAD_REQUEST);
-    leave();
+    announce("lost");
   };
 
   socket.on("message", (data: Buffer, isBinary: boolean) => {
@@ -73,11 +81,14 @@ export function createAttendantSocket(socket: WebSocket, options: { now: () => n
       return reject(`text that is not JSON (${messageOf(error)})`);
     }
     if (typeof message !== "object" || message === null || !("type" in message)) return;
-    if (message.type === "hangup") return leave();
+    if (message.type === "hangup") return announce("hangup");
     if (message.type === "mute" && "on" in message && typeof message.on === "boolean") mute = message.on;
     // Outros tipos: ignorados, para o navegador poder ganhar mensagens sem quebrar um motor antigo.
   });
-  socket.on("close", leave);
+  // Fechado daqui (`end`, `supersede`, `reject`), o fechamento não é notícia.
+  socket.on("close", () => {
+    if (!ended) announce("lost");
+  });
   socket.on("error", (error) => options.log("error", "attendant socket error", { callId: options.callId, error: error.message }));
 
   return {
@@ -88,8 +99,12 @@ export function createAttendantSocket(socket: WebSocket, options: { now: () => n
       if (open()) socket.send(frame, { binary: true });
     },
     onHangup(handler) {
-      hangupHandlers.push(handler);
-      if (left) handler();
+      handlers.hangup.push(handler);
+      if (announced === "hangup") handler();
+    },
+    onLost(handler) {
+      handlers.lost.push(handler);
+      if (announced === "lost") handler();
     },
     muted: () => mute,
     ringing: () => text({ type: "ringing" }),
@@ -103,8 +118,8 @@ export function createAttendantSocket(socket: WebSocket, options: { now: () => n
     supersede() {
       if (ended) return;
       ended = true;
-      // `left` antes do `close`: o evento de fechamento não vira "o atendente desligou".
-      left = true;
+      // Antes do `close`: o evento de fechamento não vira "o atendente desligou" nem "sumiu".
+      announced ??= "superseded";
       if (socket.readyState === socket.OPEN) socket.close(CLOSE_ATTENDANT_REPLACED);
     },
   };

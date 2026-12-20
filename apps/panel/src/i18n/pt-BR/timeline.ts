@@ -545,6 +545,7 @@ const timeline = {
     pipeline_piece_test_only: "Uma peça do pipeline do agente é a simulada, que só serve aos testes, e a ligação não começou.",
     attendants_unanswered: "Nenhum atendente pegou a ligação em 30 segundos.",
     attendant_hangup: "O atendente desligou.",
+    attendant_lost: "A conexão do atendente caiu e não voltou em 15 segundos.",
   },
 };
 

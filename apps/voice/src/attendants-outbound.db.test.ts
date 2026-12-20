@@ -8,7 +8,7 @@ import { createSimulatedEngine, type VoiceEngine } from "@deskvoice/voice-engine
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { openTestDbs } from "../../../packages/core/test/helpers";
-import { outboundStatusOf } from "./attendants";
+import { ATTENDANT_GRACE_MS, outboundStatusOf } from "./attendants";
 import { silentLogger } from "./log";
 import { startOutboundCall } from "./outbound";
 import { startVoiceServer, type VoiceServer } from "./server";
@@ -79,7 +79,7 @@ async function outboundScene(label: string) {
   });
   const running = server;
   const deps = { db: app, ari, clock, calls: running.calls, log: silentLogger };
-  return { organizationId, agentId, running, ari, deps, posted };
+  return { organizationId, agentId, running, ari, deps, posted, timers };
 }
 
 function attendantSocket(port: number, ticket: string) {
@@ -163,6 +163,29 @@ describe("o atendente liga pelo navegador", { timeout: 60_000 }, () => {
     ari.emit({ type: "ChannelDestroyed", channel: { id: started.callId }, cause_txt: "Normal Clearing" });
     await waitFor(() => posted.some((b) => b.callId === started.callId && b.type === "ended"), "ended");
     expect(posted.find((b) => b.callId === started.callId && b.type === "ended")).toMatchObject({ reason: "attendant_hangup" });
+    // A chamada diz o mesmo que o AU recebeu, e a saída do atendente não abre revisão (não há agente).
+    expect(await callOf(app, started.callId)).toMatchObject({ status: "failed", end_reason: "attendant_hangup" });
+    expect(await withSystem(app, (q) => q.many("select 1 from tasks where call_id = $1 and kind = 'review_call'", [started.callId]))).toEqual([]);
+  });
+
+  it("o socket cai enquanto toca e o atendente não volta em 15 s: o canal cai com attendant_lost", async () => {
+    const { organizationId, running, ari, deps, posted, timers } = await outboundScene("saida-some");
+    let pass: { ticket: string } | undefined;
+    const started = await startOutboundCall(deps, { organizationId, toE164: TO, mode: "attendant", requestedBy: "u-9" }, {
+      beforeDial: (id) => (pass = running.attendants.expectOutbound({ organizationId, callId: id, userId: "u-9" })),
+    });
+    if (!("callId" in started) || !pass) throw new Error("refused");
+    const browser = attendantSocket(running.webPort, pass.ticket);
+    await waitFor(() => browser.texts.some((text) => text.type === "ringing"), "ringing");
+    browser.ws.terminate();
+    await waitFor(() => timers.held().includes(ATTENDANT_GRACE_MS), "the grace period");
+    expect(ari.log).not.toContain(`hangup ${started.callId}`);
+    timers.fire(ATTENDANT_GRACE_MS);
+    await waitFor(() => ari.log.includes(`hangup ${started.callId}`), "the channel hangup");
+    ari.emit({ type: "ChannelDestroyed", channel: { id: started.callId }, cause_txt: "Normal Clearing" });
+    await waitFor(() => posted.some((b) => b.callId === started.callId && b.type === "ended"), "ended");
+    expect(posted.find((b) => b.callId === started.callId && b.type === "ended")).toMatchObject({ reason: "attendant_lost", userId: "u-9" });
+    expect(await callOf(app, started.callId)).toMatchObject({ status: "failed", end_reason: "attendant_lost" });
   });
 
   it("pela API interna: a saída entra na sala antes do originate, e o canal que cai logo de cara a encerra", async () => {

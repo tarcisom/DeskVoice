@@ -67,13 +67,52 @@ describe("socket do atendente (§5.2)", () => {
     expect(await closed).toBe(4400);
   });
 
-  it("supersede fecha com 4409 e não avisa hangup", async () => {
+  it("supersede fecha com 4409 e não avisa hangup nem lost", async () => {
     const { server, closed } = await pair(() => 0);
     let hung = false;
+    let lost = false;
     server.onHangup(() => (hung = true));
+    server.onLost(() => (lost = true));
     server.supersede();
     expect(await closed).toBe(4409);
     expect(hung).toBe(false);
+    expect(lost).toBe(false);
+  });
+
+  it("o socket que cai sem a mensagem hangup (recarregar, rede) avisa lost, não hangup", async () => {
+    const { server, client } = await pair(() => 0);
+    let hung = false;
+    let lost = 0;
+    server.onHangup(() => (hung = true));
+    server.onLost(() => lost++);
+    client.terminate();
+    await waitFor(() => lost === 1, "lost");
+    expect(hung).toBe(false);
+  });
+
+  it("hangup e depois o fechamento: avisa hangup uma vez e nunca lost", async () => {
+    const { server, client, closed } = await pair(() => 0);
+    let hung = 0;
+    let lost = false;
+    server.onHangup(() => hung++);
+    server.onLost(() => (lost = true));
+    client.send(JSON.stringify({ type: "hangup" }));
+    await waitFor(() => hung === 1, "hangup");
+    client.close();
+    await closed;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(hung).toBe(1);
+    expect(lost).toBe(false);
+  });
+
+  it("o fechamento pedido por end não é notícia", async () => {
+    const { server, closed } = await pair(() => 0);
+    let lost = false;
+    server.onLost(() => (lost = true));
+    server.end("completed", "attendant_hangup");
+    expect(await closed).toBe(1000);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(lost).toBe(false);
   });
 
   it("quadro com tamanho errado fecha com 4400", async () => {
