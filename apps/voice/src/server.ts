@@ -230,9 +230,19 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
     log,
     answer: { db, clock, now: deps.now ?? (() => performance.now()), session: sessionDeps, onSession: track },
   });
-  // As ligações chegam pelo SSE do WaCalls: onde alguma organização pediu o serviço, ele abre já na
-  // partida, e não só quando alguém abre a tela. Se o WaCalls ainda está subindo, a escuta tenta de novo.
+  // As ligações chegam pelo SSE do WaCalls: onde alguma organização pediu o serviço (ou adotou a sessão
+  // de outro sistema), ele abre já na partida, e não só quando alguém abre a tela. Se o WaCalls ainda
+  // está subindo, a escuta tenta de novo.
   if (await whatsappCallsWanted(db)) whatsappCalls.listen();
+  // A adoção chega pelo serviço integrado, sem tela deste processo: de minuto em minuto, na mesma volta
+  // da exclusão, a escuta abre se alguém passou a querer. `listen` não abre uma segunda.
+  const listenIfWanted = async (): Promise<void> => {
+    try {
+      if (await whatsappCallsWanted(db)) whatsappCalls.listen();
+    } catch (error) {
+      log("error", "could not check whether any organization wants WhatsApp calls", { error: messageOf(error) });
+    }
+  };
 
   // A organização com lápide que ainda tem sessão no WaCalls: este processo é o único com o token,
   // e a rotina da exclusão espera a linha ficar limpa (fatia 9b2). Na partida e de minuto em minuto,
@@ -241,7 +251,9 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
   const unpairLater = (): void => {
     if (closed) return;
     stopUnpair = schedule(() => {
-      void unpairDeletingOrganizations({ db, options: deps.wacalls ?? { token: "" }, log, now: () => clock.now() }).finally(unpairLater);
+      void unpairDeletingOrganizations({ db, options: deps.wacalls ?? { token: "" }, log, now: () => clock.now() })
+        .then(listenIfWanted)
+        .finally(unpairLater);
     }, WHATSAPP_CALLS_UNPAIR_MS);
   };
   void unpairDeletingOrganizations({ db, options: deps.wacalls ?? { token: "" }, log, now: () => clock.now() }).finally(unpairLater);

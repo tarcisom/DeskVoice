@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   DEFAULT_SPOKEN_LANGUAGE,
   organizationGone,
+  organizationOfAdoptedSession,
   organizationSuspended,
   recordCallToDeletedOrganization,
   recordEvent,
@@ -224,7 +225,11 @@ interface Live {
  * Atende as ligações recebidas pelo WhatsApp. O agente atende na hora (decisão 4A do desenho).
  *
  * A organização sai do nome da sessão no WaCalls (`deskvoice_<id da organização>`), que só este
- * processo cria, com o token: nada é procurado atravessando organizações. Agente ausente ou
+ * processo cria, com o token. A sessão de OUTRO sistema da mesma instalação (o Atendimento Único)
+ * vale para a organização ATIVA que a adotou pelo nome (`organizationOfAdoptedSession`, a única busca
+ * que atravessa organizações aqui). Qualquer outra sessão é ignorada, sem pedido nenhum ao WaCalls.
+ * A adotada nunca ouve a fala de indisponível nem é despareada: o aparelho é do outro sistema, e a
+ * ligação recusada segue tocando nele. Agente ausente ou
  * desligado, ou teto de recebidas atingido: a chamada fica recusada na linha do tempo, o painel
  * recebe o aviso, e o WaCalls não é tocado. A ligação continua tocando no celular e nos aparelhos
  * de quem trabalha (recusar pelo aparelho vinculado poderia encerrá-la em todos; não medido).
@@ -360,11 +365,17 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
   /** Resolve `true` quando a conversa começou: dali em diante, quem tira a ligação de `live` é o fim dela. */
   async function take(event: { sessionId: string; id: string; peer: string; peerPhone?: string }, entry: Live): Promise<boolean> {
     const session = (await wacallsListSessions(options)).find((candidate) => candidate.id === event.sessionId);
-    const organizationId = organizationOfSession(session?.name);
+    const own = organizationOfSession(session?.name);
+    const adopted = own || !session?.name ? null : await organizationOfAdoptedSession(db, session.name);
+    const organizationId = own ?? adopted;
+    if (!organizationId) {
+      log("info", "WhatsApp call on a session that is not ours; not answering", { wacallsSession: event.sessionId });
+      return false;
+    }
     // O número conectado é o destino: é por ele que a ligação conta no teto das recebidas.
     const to = phoneOfJid(session?.jid);
-    if (!organizationId || !to) {
-      log("error", "WhatsApp call on a session this installation did not create, or without its number; not answering", { wacallsSession: event.sessionId });
+    if (!to) {
+      log("error", "WhatsApp call on a session without its number; not answering", { wacallsSession: event.sessionId });
       return false;
     }
     // Com o número oculto (`@lid`), vale o telefone que a oferta informa. O WhatsApp não o confirma,
@@ -374,7 +385,9 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
 
     // A organização já foi apagada, e a sessão dela ainda tocou (o WaCalls voltou depois de a
     // exclusão seguir sem ele, ou uma corrida). Antes de qualquer `withOrg`: a chave de `calls` cairia.
-    if (session && (await organizationGone(db, organizationId))) return answerDeleted(event, entry, organizationId, session);
+    // Só a sessão própria tem este caminho (fala de indisponível e despareio). A adotada nunca é
+    // despareada aqui: o aparelho é do outro sistema.
+    if (own && session && (await organizationGone(db, organizationId))) return answerDeleted(event, entry, organizationId, session);
 
     const outcome = await withOrg(db, organizationId, async (q) => {
       const chosen = await q.one<{ agent_id: string | null }>("select agent_id from whatsapp_call_sessions");
@@ -421,6 +434,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
       }
       return { callId: call.id, agentId, refusal, unavailable: null, unavailableReason: null };
     });
+    if (outcome.unavailable && adopted) {
+      // A adotada não ouve a fala (a suspensa nem chega aqui, a busca a filtra; isto cobre a corrida e
+      // o teto de gasto): a linha recusada e o aviso do teto já foram gravados, e ela segue tocando.
+      log("info", "adopted WhatsApp call refused; left ringing", { callId: outcome.callId, reason: outcome.unavailableReason });
+      return false;
+    }
     if (outcome.unavailable) {
       const { callId, unavailable } = outcome;
       log("info", "WhatsApp call refused with the unavailable notice", { callId, reason: outcome.unavailableReason, language: unavailable.language });

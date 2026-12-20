@@ -8,9 +8,11 @@ import { messageOf, silentLogger, type Logger } from "./log";
  * e entrega as ligações do WhatsApp (github.com/JotaDev66/WaCalls, MIT). Só o processo de voz fala
  * com ele: o painel pede a este processo, e o token fica num lugar só.
  *
- * O endereço é fixo, como o do WAHA: o serviço só existe na rede interna do Compose, e um endereço
- * vindo de configuração faria o processo mandar o token para onde alguém quisesse. `baseUrl` existe
- * só para o teste apontar para um servidor falso.
+ * O endereço é fixo POR PADRÃO (`WACALLS_URL`, o serviço na rede interna do Compose). A variável
+ * `WACALLS_URL` troca o endereço quando o WaCalls é de outro sistema da mesma instalação (o Atendimento
+ * Único), e só aceita uma origem http(s) limpa: sem usuário nem senha, sem caminho, consulta ou
+ * fragmento. Assim o token nunca vai a um caminho com credencial ou a um redirecionamento montado no
+ * endereço. Fora disso, o motor se comporta como não configurado (`wacallsUrlFromEnv`).
  *
  * O token vai SEMPRE no cabeçalho `Authorization`. O WaCalls também o aceita em `?access_token=`,
  * e este cliente nunca usa essa forma: endereço vai para log de proxy e de servidor, cabeçalho não.
@@ -48,13 +50,37 @@ export class WacallsError extends Error {
 export interface WacallsOptions {
   /** `WACALLS_API_TOKEN`, gerado pelo instalador. Vazio = a ligação pelo WhatsApp não existe aqui. */
   token: string;
-  /** Só para teste. Em produção vale `WACALLS_URL`. */
+  /** O endereço do WaCalls (`wacallsUrlFromEnv`). Sem ele, vale `WACALLS_URL`. */
   baseUrl?: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
 }
 
-export const wacallsFromEnv = (): WacallsOptions => ({ token: process.env.WACALLS_API_TOKEN ?? "" });
+/**
+ * O endereço do WaCalls a partir de `WACALLS_URL`: vazio vale `WACALLS_URL` (o da rede do Compose);
+ * uma origem http(s) limpa vale a origem; qualquer outra coisa devolve `null`, com um erro no registro,
+ * e a ligação pelo WhatsApp fica desligada neste processo (sem derrubá-lo).
+ */
+export function wacallsUrlFromEnv(raw: string | undefined, log: Logger = silentLogger): string | null {
+  const value = (raw ?? "").trim();
+  if (value === "") return WACALLS_URL;
+  try {
+    const url = new URL(value);
+    const clean =
+      (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password && (url.pathname === "/" || url.pathname === "") && !url.search && !url.hash && !/[?#]/.test(value);
+    if (clean) return url.origin;
+  } catch {
+    // Não é um endereço: cai no registro abaixo.
+  }
+  log("error", "WACALLS_URL is not a plain http(s) origin; WhatsApp calls are off", {});
+  return null;
+}
+
+/** Token e endereço do ambiente. Endereço inválido: token vazio, o caminho de "não configurado". */
+export const wacallsFromEnv = (log?: Logger): WacallsOptions => {
+  const baseUrl = wacallsUrlFromEnv(process.env.WACALLS_URL, log);
+  return baseUrl ? { token: process.env.WACALLS_API_TOKEN ?? "", baseUrl } : { token: "" };
+};
 
 /**
  * O nome da sessão no WaCalls: o id INTEIRO da organização. O primeiro QR Code sai no SSE antes de a
