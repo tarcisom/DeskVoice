@@ -27,6 +27,11 @@ import { POST as callsService } from "./whatsapp-calls/service/route";
 import { POST as connectWhatsApp } from "./whatsapp/connect/route";
 import { GET as readWhatsApp } from "./whatsapp/route";
 import { POST as whatsappService } from "./whatsapp/service/route";
+import { GET as voiceCapabilities } from "./service/organizations/[id]/voice/capabilities/route";
+import { GET as voiceCallState } from "./service/organizations/[id]/voice/calls/[callId]/route";
+import { POST as voiceClaim } from "./service/organizations/[id]/voice/calls/[callId]/claim/route";
+import { POST as voiceHangup } from "./service/organizations/[id]/voice/calls/[callId]/hangup/route";
+import { POST as voiceOutbound } from "./service/organizations/[id]/voice/calls/outbound/route";
 import en from "../../../i18n/en/common";
 import es from "../../../i18n/es/common";
 import ptBR from "../../../i18n/pt-BR/common";
@@ -130,7 +135,12 @@ interface Prepared {
  * O pedido de cada linha que precisa de um registro de verdade para valer. Não é a lista de rotas:
  * a linha que não está aqui é chamada com `id` sorteado e corpo vazio, e precisa ser recusada igual.
  */
+const VOICE_OUTBOUND = { toE164: "+5531988887777", mode: "attendant", userId: "u-1", userName: "Ana", contactRef: "c-1" };
 const REQUESTS: Record<string, (s: Scene) => Prepared> = {
+  // As rotas de voz do serviço (Etapas 3 e 4) com uma chamada e um corpo de verdade: a recusa não depende do id sorteado.
+  "POST service/organizations/[id]/voice/calls/[callId]/claim": (s) => ({ params: { id: s.org, callId: s.callId }, body: { userId: "u-1", userName: "Ana" } }),
+  "POST service/organizations/[id]/voice/calls/[callId]/hangup": (s) => ({ params: { id: s.org, callId: s.callId } }),
+  "POST service/organizations/[id]/voice/calls/outbound": (s) => ({ params: { id: s.org }, body: VOICE_OUTBOUND }),
   "POST team/invites": () => ({ params: {}, body: { email: `invited-${randomUUID()}@example.test`, name: "Nova", role: "admin" }, works: true }),
   "DELETE team/invites/[id]": (s) => ({ params: { id: s.invite.id }, works: true }),
   "PATCH team/users/[id]": (s) => ({ params: { id: s.operator.id }, body: { role: "admin" }, works: true }),
@@ -185,6 +195,8 @@ async function fingerprint(): Promise<Record<string, string>> {
 const sent = (handler: Handler, method: string, cookie: string, request: Prepared): Promise<Result> =>
   call(handler, { method, cookie, params: request.params, ...(request.body !== undefined && { body: request.body }) });
 
+const refusalOf = (result: Result): [number, string | undefined] => [result.status, result.code];
+
 const forbidden = SUPPORT_SESSION_ROUTES.filter((row) => row.rule === "forbid");
 
 describe("a support session", () => {
@@ -221,6 +233,22 @@ describe("a support session", () => {
     expect(row?.rule).toBe("allow");
     return row as SupportSessionRoute;
   };
+
+  it("is refused on every voice service route, and a team session without the service token gets 401", async () => {
+    const s = await scene("voz-servico");
+    const routes: Array<[Handler, string, Prepared]> = [
+      [voiceCapabilities, "GET", { params: { id: s.org } }],
+      [voiceCallState, "GET", { params: { id: s.org, callId: s.callId } }],
+      [voiceClaim, "POST", { params: { id: s.org, callId: s.callId }, body: { userId: "u-1", userName: "Ana" } }],
+      [voiceHangup, "POST", { params: { id: s.org, callId: s.callId } }],
+      [voiceOutbound, "POST", { params: { id: s.org }, body: VOICE_OUTBOUND }],
+    ];
+    for (const [handler, method, request] of routes) {
+      expect(refusalOf(await sent(handler, method, s.support.cookie, request))).toEqual([403, SUPPORT_SESSION_FORBIDDEN]);
+      expect(refusalOf(await sent(handler, method, s.member.cookie, request))).toEqual([401, "unauthenticated"]);
+    }
+    expect(panel.voice.requests).toEqual([]);
+  });
 
   it("adds a number to the do-not-call list, like any admin", async () => {
     const s = await scene("do-not-call");

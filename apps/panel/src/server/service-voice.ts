@@ -1,3 +1,4 @@
+import { serviceVoiceReachable, type Db } from "@deskvoice/core";
 import { z } from "zod";
 import { ApiError } from "./context";
 
@@ -14,6 +15,18 @@ export function requireCallId(params: Record<string, string>): string {
   const callId = params.callId ?? "";
   if (!UUID.test(callId)) throw new ApiError(404, "call_not_found", "This call does not exist in this organization.");
   return callId;
+}
+
+/**
+ * A organização da rota precisa estar ao alcance do serviço (existe e não é a fundadora). Fora dele, a
+ * rota responde como se nada existisse, sem falar com o processo de voz: `organization_not_found` na
+ * saída, `call_not_found` nas rotas de uma chamada.
+ */
+export async function requireVoiceOrganization(db: Db, organizationId: string, code: "organization_not_found" | "call_not_found"): Promise<void> {
+  if (await serviceVoiceReachable(db, organizationId)) return;
+  throw code === "call_not_found"
+    ? new ApiError(404, "call_not_found", "This call does not exist in this organization.")
+    : new ApiError(404, "organization_not_found", "The organization does not exist.");
 }
 
 /** Os códigos de recusa da política de saída do motor (`OutboundRefusalCode`) no vocabulário do contrato §5.1 (desvio 1). */

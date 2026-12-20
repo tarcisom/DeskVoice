@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { handleService } from "../../../../../../../../../../server/service-auth";
-import { requireCallId, serviceVoiceError, ticketSchema, userFields } from "../../../../../../../../../../server/service-voice";
+import { requireCallId, requireVoiceOrganization, serviceVoiceError, ticketSchema, userFields } from "../../../../../../../../../../server/service-voice";
 import { voiceRequest } from "../../../../../../../../../../server/voice";
 
 /**
@@ -9,6 +9,7 @@ import { voiceRequest } from "../../../../../../../../../../server/voice";
  */
 export const POST = handleService({ support: false, body: z.strictObject(userFields) }, async ({ body, deps, id, params }) => {
   const callId = requireCallId(params);
+  await requireVoiceOrganization(deps.db, id, "call_not_found");
   try {
     return await voiceRequest(deps, "POST", "/attendants/claim", ticketSchema, { organizationId: id, callId, userId: body.userId });
   } catch (error) {

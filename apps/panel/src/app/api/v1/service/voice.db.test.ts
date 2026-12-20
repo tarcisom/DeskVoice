@@ -2,7 +2,7 @@
 // (`au-voz-e2/docs/superpowers/specs/2026-12-20-voz-etapas3-4-atendente-e-saida-design.md`). O corpo de
 // sucesso vai dentro de `data`, como em toda rota de serviço; o motivo de `outbound_blocked` vai em
 // `error.reason`.
-import { withOrg, withSystem } from "@deskvoice/core";
+import { FOUNDING_ORGANIZATION_KEY, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { SERVICE_TOKEN, call, startPanel, type Result } from "../../../../../test/kit";
 import { GET as capabilities } from "./organizations/[id]/voice/capabilities/route";
@@ -46,6 +46,33 @@ describe("rotas de voz do serviço integrado", () => {
     expect((await call(claim, { method: "POST", params: { id: UNKNOWN, callId: CALL }, body: { userId: "u", userName: "U" } })).status).toBe(401);
     expect((await call(hangup, { method: "POST", params: { id: UNKNOWN, callId: CALL } })).status).toBe(401);
     expect((await call(outbound, { method: "POST", params: { id: UNKNOWN }, body: {} })).status).toBe(401);
+  });
+
+  it("a fundadora e a organização que não existe ficam fora de alcance: 404 sem falar com o motor", async () => {
+    const founding = await create();
+    await withSystem(panel.app, (q) =>
+      q.exec("insert into installation_settings (key, value) values ($1, to_jsonb($2::text)) on conflict (key) do update set value = excluded.value", [FOUNDING_ORGANIZATION_KEY, founding]),
+    );
+    try {
+      voiceAnswers({
+        "/calls/outbound": [200, { callId: CALL, ticket: "tk", expiresInSeconds: 60 }],
+        "/attendants/claim": [200, { ticket: "tk", expiresInSeconds: 60 }],
+        "/attendants/hangup": [200, { ok: true }],
+        "/attendants/state": [200, { callId: CALL, status: "ringing", claimedBy: null, endedReason: null }],
+      });
+      const asked = panel.voice.requests.length;
+      for (const id of [founding, UNKNOWN]) {
+        const out = { toE164: "+5531988887777", mode: "attendant", userId: "u-1", userName: "Ana", contactRef: "c-1" };
+        expect(await send(outbound, "POST", { id }, out)).toMatchObject({ status: 404, code: "organization_not_found" });
+        expect(await send(claim, "POST", { id, callId: CALL }, { userId: "u-1", userName: "Ana" })).toMatchObject({ status: 404, code: "call_not_found" });
+        expect(await send(hangup, "POST", { id, callId: CALL })).toMatchObject({ status: 404, code: "call_not_found" });
+        expect(await send(callState, "GET", { id, callId: CALL })).toMatchObject({ status: 404, code: "call_not_found" });
+        expect(await send(capabilities, "GET", { id })).toMatchObject({ status: 404, code: "organization_not_found" });
+      }
+      expect(panel.voice.requests.length).toBe(asked);
+    } finally {
+      await withSystem(panel.app, (q) => q.exec("delete from installation_settings where key = $1", [FOUNDING_ORGANIZATION_KEY]));
+    }
   });
 
   it("capacidades: linha, saída e agentes ligados; organização que não existe é 404", async () => {

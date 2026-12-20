@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { handleService } from "../../../../../../../../../server/service-auth";
-import { serviceVoiceError, userFields } from "../../../../../../../../../server/service-voice";
+import { requireVoiceOrganization, serviceVoiceError, userFields } from "../../../../../../../../../server/service-voice";
 import { voiceRequest } from "../../../../../../../../../server/voice";
 
 const body = z
@@ -23,6 +23,7 @@ const started = z.object({ callId: z.string(), ticket: z.string().optional(), ex
  * motivo em `error.reason`.
  */
 export const POST = handleService({ support: false, body }, async ({ body: input, deps, id }) => {
+  await requireVoiceOrganization(deps.db, id, "organization_not_found");
   try {
     return await voiceRequest(deps, "POST", "/calls/outbound", started, {
       organizationId: id,
