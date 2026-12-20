@@ -17,7 +17,7 @@ const { app: spare, owner } = openTestDbs();
 // nenhuma fique em exclusão.
 const created: string[] = [];
 afterAll(async () => {
-  await owner.pool.query("delete from organizations where id = any($1::uuid[])", [created.splice(0)]);
+  await withSystem(panel.app, (q) => q.exec("delete from organizations where id = any($1::uuid[])", [created.splice(0)]));
   await spare.close();
   await owner.close();
   await panel.close();
