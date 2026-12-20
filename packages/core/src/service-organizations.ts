@@ -144,6 +144,7 @@ async function writeCrmSettings(q: OrgQuery, organizationId: string, connector: 
  * Suspende a organização, como `suspendOrganization` (mesma trava, mesmo cancelamento das tarefas
  * `queued` canceláveis, as duas auditorias), mas sem conta-ator e sem recusar a última ativa. O motivo
  * gravado é `SERVICE_SUSPENSION_REASON`.
+ * Na mesma transação, solta a sessão do WaCalls que a organização adotou (`whatsapp_call_adoptions`).
  */
 export async function suspendServiceOrganization(db: Db, organizationId: string, now: Date): Promise<"suspended" | "already_suspended" | "not_found"> {
   if (await foundingOrganization(db, organizationId)) return "not_found";
@@ -154,6 +155,8 @@ export async function suspendServiceOrganization(db: Db, organizationId: string,
     if (!current) return "not_found" as const;
     if (current.suspended) return "already_suspended" as const;
     await q.exec("update organizations set suspended_at = $2, suspended_reason = $3 where id = $1", [organizationId, now, SERVICE_SUSPENSION_REASON]);
+    // Solta a sessão do WaCalls adotada de outro sistema (`whatsapp-adoption.ts`): o motor para de atendê-la.
+    await q.exec("delete from whatsapp_call_adoptions");
     const canceledTasks = await cancelQueuedOnSuspension(q);
     const payload = { reason: SERVICE_SUSPENSION_REASON, canceled_tasks: canceledTasks, actor: SERVICE };
     await recordOrgEvent(q, "organization_suspended", payload, now);
@@ -219,6 +222,7 @@ function reactivate(db: Db, organizationId: string, now: Date, token: string): P
  * `SERVICE_DELETION_REASON`, `deleting_by` nulo) e `organization_deletion_started` na auditoria da
  * instalação, com a mesma trava da suspensão, e acorda a rotina que termina a exclusão
  * (`executeOrganizationDeletion`). Repetir devolve `deleting` sem mudar nada.
+ * Na mesma transação, solta a sessão do WaCalls adotada (`whatsapp_call_adoptions`).
  *
  * Lança `organization_not_suspended` se a organização está ativa, e `update_request_open` se ela tem
  * pedido de atualização `requested` ou `running` (como `requestOrganizationDeletion`), sem gravar nada.
@@ -237,6 +241,8 @@ export function requestServiceOrganizationDeletion(db: Db, organizationId: strin
       throw new Error("update_request_open");
     }
     await q.exec("update organizations set deleting_at = $2, deleting_reason = $3, deleting_by = null where id = $1", [organizationId, now, SERVICE_DELETION_REASON]);
+    // Solta a sessão do WaCalls adotada (regravada por SQL durante a suspensão, ou de antes desta versão).
+    await q.exec("delete from whatsapp_call_adoptions where organization_id = $1", [organizationId]);
     await recordInstallationEvent(q, now, "organization_deletion_started", {
       actorAccountId: null,
       organizationId,
