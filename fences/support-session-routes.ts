@@ -75,6 +75,8 @@ export const SUPPORT_SESSION_ROUTES: SupportSessionRoute[] = [
   forbid("service/organizations/[id]/suspension", "POST", "rota de serviço do Atendimento Único, sem sessão: suspende a organização"),
   forbid("service/organizations/[id]/suspension", "DELETE", "rota de serviço do Atendimento Único, sem sessão: reativa a organização"),
   forbid("service/organizations/[id]/tickets", "POST", "rota de serviço do Atendimento Único, sem sessão: emite passe de entrada"),
+  forbid("service/organizations/[id]/whatsapp-adoption", "PUT", "rota de serviço do Atendimento Único, sem sessão: adota/solta a sessão do WaCalls"),
+  forbid("service/organizations/[id]/whatsapp-adoption", "DELETE", "rota de serviço do Atendimento Único, sem sessão: adota/solta a sessão do WaCalls"),
 
   // Destinos de saída que continuam recebendo dados depois da sessão.
   forbid("calls/[id]/share", "POST", "o link público da ligação sobrevive à sessão de suporte"),
