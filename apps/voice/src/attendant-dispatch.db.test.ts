@@ -47,7 +47,11 @@ describe("despachante dos eventos para o AU", () => {
     expect(posted.find((body) => body.callId === callId)).toMatchObject({ callId, seq: 1, type: "ringing", origin: "line" });
   });
 
-  it("falhou: repete depois de 1 s, de 5 s e de 30 s, e desiste na quarta tentativa", async () => {
+  // A caixa de saída é da instalação inteira, e outros arquivos deixam nela linhas com o relógio deles: o
+  // despachante agenda pelo menor `next_at` de todas. Por isso o teste esvazia a caixa e segue o `next_at` da
+  // própria linha no banco, em vez de esperar um atraso exato no agendador.
+  it("falhou: repete depois de 1 s, de 5 s e de 30 s, e desiste na quarta tentativa", { timeout: 20_000 }, async () => {
+    await withSystem(app, (q) => q.exec("delete from attendant_call_events"));
     const { org, callId } = await scene("disp-falha");
     let attempts = 0;
     const clock = fakeClock(T0);
@@ -67,17 +71,20 @@ describe("despachante dos eventos para o AU", () => {
       },
     });
     stop = dispatch.close;
+    const waitOf = async (): Promise<number | null> => {
+      const row = await withSystem(app, (q) => q.one<{ next_at: Date }>("select next_at from attendant_call_events where call_id = $1", [callId]));
+      return row ? row.next_at.getTime() - clock.now().getTime() : null;
+    };
+    const elapse = (ms: number): void => {
+      clock.advance(ms);
+      for (const delay of new Set(timers.held())) timers.fire(delay);
+    };
     await withOrg(app, org, (q) => queueAttendantEvent(q, { callId, type: "ringing" }, clock.now()));
-    await waitFor(() => attempts === 1 && timers.held().includes(1000), "the first attempt and the 1 s wait");
-    clock.advance(1000);
-    timers.fire(1000);
-    await waitFor(() => attempts === 2 && timers.held().includes(5000), "the second attempt and the 5 s wait");
-    clock.advance(5000);
-    timers.fire(5000);
-    await waitFor(() => attempts === 3 && timers.held().includes(30_000), "the third attempt and the 30 s wait");
-    clock.advance(30_000);
-    timers.fire(30_000);
-    await waitFor(async () => (await eventsOf(app, callId)).some((e) => e.kind === "attendant_event_failed"), "the give-up record");
+    for (const [attempt, wait] of [[1, 1000], [2, 5000], [3, 30_000]] as const) {
+      await waitFor(async () => attempts === attempt && (await waitOf()) === wait, `attempt ${attempt} and the ${wait} ms wait`, 15_000);
+      elapse(wait);
+    }
+    await waitFor(async () => (await eventsOf(app, callId)).some((e) => e.kind === "attendant_event_failed"), "the give-up record", 15_000);
     expect(attempts).toBe(4);
   });
 });
