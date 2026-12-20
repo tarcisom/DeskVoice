@@ -151,7 +151,7 @@ describe("a IA transfere para os atendentes", { timeout: 60_000 }, () => {
     // A segunda transferência, pelo mesmo caminho do `holdForAttendants` do transporte do Asterisk: abre a chamada
     // de atendente e a sala toca. O trecho de volta de hoje não oferece a ferramenta; o contrato já aceita.
     const leg = { sendAudio: () => undefined, clearAudio: () => undefined, onHangup: () => undefined, hangup: async () => undefined, tapAudio: () => undefined };
-    await withOrg(app, organizationId, (q) => openAttendantCall(q, { callId, origin: "ai_transfer" }, new Date()));
+    await withOrg(app, organizationId, (q) => openAttendantCall(q, { callId, origin: "ai_transfer" }, new Date("2026-12-20T12:01:00Z")));
     const second = running.attendants.ring({ organizationId, callId, origin: "ai_transfer", leg });
     await waitFor(() => posted.filter((b) => b.callId === callId && b.type === "ringing").length === 2, "the second ringing");
     const claim = await running.attendants.claim({ organizationId, callId, userId: "u-7" });
