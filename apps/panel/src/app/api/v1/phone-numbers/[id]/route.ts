@@ -8,7 +8,8 @@ const body = z.object({
   agentId: z.uuid().nullable().optional(),
   number: phone.optional(),
   // `ai`: atende o agente do número, como sempre. `ivr`: atende o menu por teclas `ivrMenuId`.
-  mode: z.enum(["ai", "ivr"]).optional(),
+  // `attendants`: toca direto para os atendentes do Atendimento Único (Etapas 3 e 4), sem agente nem menu.
+  mode: z.enum(["ai", "ivr", "attendants"]).optional(),
   ivrMenuId: z.uuid().nullable().optional(),
 });
 
@@ -27,15 +28,15 @@ async function requireReadyMenu(q: OrgQuery, menuId: string | null): Promise<voi
 }
 
 // Troca quem atende (o agente, ou o menu por teclas) e corrige o número digitado errado. Campo
-// ausente fica como está. Voltar para `ai` solta o menu: ele deixa de estar em uso por este número.
+// ausente fica como está. Sair de `ivr` (para `ai` ou `attendants`) solta o menu: ele deixa de estar em uso por este número.
 export const PATCH = handle({ body, configure: true }, async ({ q, params, body }) => {
-  const current = await q.one<{ e164: string; agentId: string | null; mode: "ai" | "ivr"; ivrMenuId: string | null }>(
+  const current = await q.one<{ e164: string; agentId: string | null; mode: "ai" | "ivr" | "attendants"; ivrMenuId: string | null }>(
     `select e164, agent_id as "agentId", mode, ivr_menu_id as "ivrMenuId" from phone_numbers where id = $1`,
     [params.id],
   );
   if (!current) throw notFound();
   const mode = body.mode ?? current.mode;
-  const ivrMenuId = mode === "ai" ? null : body.ivrMenuId === undefined ? current.ivrMenuId : body.ivrMenuId;
+  const ivrMenuId = mode !== "ivr" ? null : body.ivrMenuId === undefined ? current.ivrMenuId : body.ivrMenuId;
   if (mode === "ivr" && (mode !== current.mode || ivrMenuId !== current.ivrMenuId)) await requireReadyMenu(q, ivrMenuId);
   return refusingDuplicates(() =>
     q.one(

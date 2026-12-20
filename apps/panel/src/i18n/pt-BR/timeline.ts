@@ -495,6 +495,12 @@ const timeline = {
       unknown: "A peça de transcrição não abriu nesta chamada.",
       continued: "A chamada seguiu só com o motor de voz, como antes.",
     },
+    attendants_ringing: "Tocando para os atendentes",
+    attendant_claimed: "Atendente pegou",
+    attendant_connected: "Atendente na linha",
+    attendants_unanswered: "Nenhum atendente pegou",
+    attendant_ended: "Fim com atendente",
+    attendant_event_failed: "Aviso ao Atendimento Único não entregue",
     unknown: "Evento",
   },
   reasons: {
@@ -537,6 +543,9 @@ const timeline = {
     pipeline_piece_unpriced: "Uma peça do pipeline do agente não tem preço conhecido. Sem preço, o custo da ligação não pode ser medido, e a ligação não começou.",
     pipeline_piece_unconfirmed: "Uma peça do pipeline do agente leva o dado da ligação para fora deste servidor, e ninguém confirmou o envio. Nada foi enviado, e a ligação não começou.",
     pipeline_piece_test_only: "Uma peça do pipeline do agente é a simulada, que só serve aos testes, e a ligação não começou.",
+    attendants_unanswered: "Nenhum atendente pegou a ligação em 30 segundos.",
+    attendant_hangup: "O atendente desligou.",
+    attendant_lost: "A conexão do atendente caiu e não voltou em 15 segundos.",
   },
 };
 

@@ -487,6 +487,12 @@ const timeline: TimelineDictionary = {
       unknown: "La pieza de transcripción no se abrió en esta llamada.",
       continued: "La llamada siguió solo con el motor de voz, como antes.",
     },
+    attendants_ringing: "Sonando para los agentes",
+    attendant_claimed: "Un agente atendió",
+    attendant_connected: "Agente en línea",
+    attendants_unanswered: "Ningún agente atendió",
+    attendant_ended: "Fin con agente",
+    attendant_event_failed: "Aviso al Atendimento Único no entregado",
     unknown: "Evento",
   },
   reasons: {
@@ -529,6 +535,9 @@ const timeline: TimelineDictionary = {
     pipeline_piece_unpriced: "Una pieza del pipeline del agente no tiene precio conocido. Sin precio, el costo de la llamada no se puede medir, y la llamada no comenzó.",
     pipeline_piece_unconfirmed: "Una pieza del pipeline del agente envía datos de la llamada fuera de este servidor, y nadie confirmó el envío. No se envió nada, y la llamada no comenzó.",
     pipeline_piece_test_only: "Una pieza del pipeline del agente es la simulada, que solo sirve para las pruebas, y la llamada no comenzó.",
+    attendants_unanswered: "Ningún agente atendió la llamada en 30 segundos.",
+    attendant_hangup: "El agente colgó.",
+    attendant_lost: "La conexión del agente se cayó y no volvió en 15 segundos.",
   },
 };
 

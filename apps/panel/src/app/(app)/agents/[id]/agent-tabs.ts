@@ -36,6 +36,7 @@ export const DRAFT_TAB = {
   tools: "ferramentas",
   allowedWebhooks: "ferramentas",
   transferTo: "ferramentas",
+  transferTarget: "ferramentas",
   transferReturns: "ferramentas",
   handoffTargets: "ferramentas",
   analystId: "ferramentas",

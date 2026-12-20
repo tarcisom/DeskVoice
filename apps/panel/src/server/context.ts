@@ -127,6 +127,8 @@ export class ApiError extends Error {
     message: string,
     /** Os números da recusa, para a tela montar a frase na língua dela (o limite e a contagem). */
     readonly detail?: Record<string, string | number>,
+    /** Campos a mais dentro de `error`, no nível de `code` (o `reason` de `outbound_blocked`, contrato §5.1 das Etapas 3 e 4). */
+    readonly extra?: Record<string, string>,
   ) {
     super(message);
   }
@@ -147,9 +149,10 @@ function success(result: unknown): Response {
 }
 
 export function failure(error: unknown): Response {
-  const send = (status: number, code: string, message: string, detail?: Record<string, string | number>): Response =>
-    Response.json({ ok: false, error: detail ? { code, message, detail } : { code, message } }, { status });
-  if (error instanceof ApiError) return send(error.status, error.code, error.message, error.detail);
+  // `extra` vem antes de `code` e `message`: nunca os troca.
+  const send = (status: number, code: string, message: string, detail?: Record<string, string | number>, extra?: Record<string, string>): Response =>
+    Response.json({ ok: false, error: { ...extra, code, message, ...(detail && { detail }) } }, { status });
+  if (error instanceof ApiError) return send(error.status, error.code, error.message, error.detail, error.extra);
   const pgCode = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
   if (pgCode === "23505") return send(409, "already_exists", "A record with these values already exists.");
   // Chave estrangeira composta com a organização: apontar para linha de outra organização cai aqui.

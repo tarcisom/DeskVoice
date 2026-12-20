@@ -31,6 +31,7 @@ import {
   handoffTargetsOf,
   loadOrgAgenda,
   MAX_AGENT_HANDOFFS_PER_CALL,
+  ATTENDANTS_TARGET,
   runTool,
   toolCalledArgs,
   TRANSFER_TO_AGENT,
@@ -235,6 +236,8 @@ interface AgentRow {
   max_call_seconds: number;
   cost_ceiling_cents: number;
   transfer_to_e164: string | null;
+  /** Para onde `transfer_to_human` leva: o número (`e164`) ou os atendentes do AU (`attendants`, Etapas 3 e 4). */
+  transfer_target: "e164" | "attendants";
   vocabulary: string[];
   listening_environment: "normal" | "noisy";
   agent_handoff_targets: string[];
@@ -251,7 +254,7 @@ interface AgentRow {
 }
 
 const AGENT_COLUMNS =
-  "id, name, instructions, greeting, engine, voice_id, language, tools, max_call_seconds, cost_ceiling_cents, transfer_to_e164, vocabulary, listening_environment, agent_handoff_targets, analyst_id, transfer_returns_to_agent, caller_idle_guard, pipeline";
+  "id, name, instructions, greeting, engine, voice_id, language, tools, max_call_seconds, cost_ceiling_cents, transfer_to_e164, transfer_target, vocabulary, listening_environment, agent_handoff_targets, analyst_id, transfer_returns_to_agent, caller_idle_guard, pipeline";
 
 export const brainKeySetting = (brainId: string): string => `brain.${brainId}.api_key`;
 export const brainModelsSetting = (brainId: string): string => `brain.${brainId}.models`;
@@ -1117,6 +1120,12 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     async transfer(toE164) {
       requestedEnd ??= { status: "transferred", endReason: "transferred", transferTo: toE164 };
     },
+    // Só o transporte do Asterisk espera os atendentes; nos outros, a ferramenta recusa.
+    ...(transport.holdForAttendants && {
+      async transferToAttendants() {
+        requestedEnd ??= { status: "transferred", endReason: "transferred", transferTo: ATTENDANTS_TARGET };
+      },
+    }),
     async hangup(farewell) {
       requestedEnd ??= { status: "completed", endReason: "end_call" };
       requestedFarewell ??= farewell;
@@ -1208,6 +1217,10 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
    * tem motor para voltar.
    */
   function endOrTransfer(end: Ending): Promise<void> {
+    // Para os atendentes, a volta é sempre ligada (F5): a chave `transfer_returns_to_agent` vale só para o número.
+    if (end.status === "transferred" && end.endReason === "transferred" && end.transferTo === ATTENDANTS_TARGET && transport.holdForAttendants && !returned) {
+      return transferWithReturn(end, ATTENDANTS_TARGET);
+    }
     const returnable =
       end.status === "transferred" &&
       end.endReason === "transferred" &&
@@ -1249,7 +1262,11 @@ export function startCallSession(deps: CallSessionDeps, input: CallSessionInput)
     // O `DIALSTATUS` que o transporte entregou; a falha ao pedir a transferência não chega a discar.
     let dialed = true;
     try {
-      outcome = await transport.transfer(transferTo, { returnIfUnanswered: true, signal: callEnded.signal });
+      // Para os atendentes, o áudio fica aberto e a sala toca (nada de `Dial`); para o número, o dialplan disca.
+      outcome =
+        transferTo === ATTENDANTS_TARGET && transport.holdForAttendants
+          ? await transport.holdForAttendants({ signal: callEnded.signal })
+          : await transport.transfer(transferTo, { returnIfUnanswered: true, signal: callEnded.signal });
     } catch (error) {
       log("error", "the transfer could not start", { error: messageOf(error) });
       outcome = { returned: false, status: "FAILED" };

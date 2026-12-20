@@ -487,6 +487,12 @@ const timeline: TimelineDictionary = {
       unknown: "The transcription piece did not open on this call.",
       continued: "The call went on with the voice engine only, as before.",
     },
+    attendants_ringing: "Ringing attendants",
+    attendant_claimed: "Attendant picked up",
+    attendant_connected: "Attendant on the line",
+    attendants_unanswered: "No attendant picked up",
+    attendant_ended: "Ended with attendant",
+    attendant_event_failed: "Notice to Atendimento Único not delivered",
     unknown: "Event",
   },
   reasons: {
@@ -529,6 +535,9 @@ const timeline: TimelineDictionary = {
     pipeline_piece_unpriced: "A piece of the agent's pipeline has no known price. Without a price, the cost of the call cannot be measured, so the call did not start.",
     pipeline_piece_unconfirmed: "A piece of the agent's pipeline sends call data outside this server, and nobody confirmed it. Nothing was sent, and the call did not start.",
     pipeline_piece_test_only: "A piece of the agent's pipeline is the simulated one, which only serves tests, so the call did not start.",
+    attendants_unanswered: "No attendant picked up the call within 30 seconds.",
+    attendant_hangup: "The attendant hung up.",
+    attendant_lost: "The attendant's connection dropped and did not come back within 15 seconds.",
   },
 };
 

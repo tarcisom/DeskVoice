@@ -1,10 +1,13 @@
 import { whatsappCallsWanted, type Clock, type Db } from "@deskvoice/core";
-import type { Tool } from "@deskvoice/tools";
+import type { SafeFetchOptions, Tool } from "@deskvoice/tools";
 import type { DecisionModel, VoiceEngine } from "@deskvoice/voice-engine";
 import { agentTestState, startAgentTest } from "./agent-test";
 import { createApprovalWaiter } from "./approvals";
 import type { AmiClient } from "./ami";
 import type { AriClient, AriEvent } from "./ari";
+import { startAttendantDispatch } from "./attendant-dispatch";
+import { createAttendantTickets } from "./attendant-tickets";
+import { createAttendantRoom, type AttendantRoom } from "./attendants";
 import { AsteriskCalls } from "./asterisk-transport";
 import { startCallBacks } from "./call-backs";
 import { startAudioSocketServer } from "./audiosocket";
@@ -14,7 +17,7 @@ import { createRefusedCallsRecorder } from "./inbound-refused";
 import { startIvrSession, type IvrSession } from "./ivr-session";
 import { startInternalApi } from "./internal-api";
 import { messageOf, silentLogger, type Logger } from "./log";
-import { startOutboundCall } from "./outbound";
+import { startOutboundCall, type OutboundInput } from "./outbound";
 import { removePartialRecordings } from "./recording";
 import { closeOrphanCalls, closeOrphanTestRuns } from "./reconcile";
 import { startSimulatedCall } from "./simulate";
@@ -63,6 +66,8 @@ export interface VoiceServerDeps {
   log?: Logger;
   /** A transcrição e a voz simuladas do pipeline abrem (só os testes ligam: `CallSessionDeps.simulatedPieces`). */
   simulatedPieces?: boolean;
+  /** Só os testes: `fetch`/`lookup` falsos para a entrega dos eventos ao AU. */
+  attendantNet?: SafeFetchOptions;
 }
 
 export interface VoiceServer {
@@ -71,9 +76,18 @@ export interface VoiceServer {
   webPort: number;
   /** As chamadas do Asterisk em curso; `inbound.ts` e `outbound.ts` registram nelas. */
   calls: AsteriskCalls;
+  /** A sala dos atendentes do AU: a API interna (claim, hangup) fala com ela. */
+  attendants: AttendantRoom;
   /** Encerra as chamadas em curso de forma limpa e solta portas e escutas. */
   close(): Promise<void>;
 }
+
+const CLAIM_MESSAGES = {
+  already_claimed: "Another attendant already picked up this call.",
+  call_ended: "This call has already ended.",
+  call_not_found: "This call does not exist in this organization, or is not waiting for an attendant.",
+} as const;
+const CALL_NOT_FOUND = { code: "call_not_found", message: "This call does not exist in this organization." } as const;
 
 /** Sobe o processo de voz: AudioSocket, eventos da ARI e a API interna, costurados às conversas. */
 export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServer> {
@@ -94,7 +108,18 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
   const approvals = await createApprovalWaiter(db, { schedule: deps.schedule, log });
   const sessionDeps: CallSessionDeps = { db, clock, engines: deps.engines, tools: deps.tools, secretKey: deps.secretKey, approvals, schedule: deps.schedule, log, recordingsDir: deps.recordingsDir, decisionModels: deps.decisionModels, ...(deps.simulatedPieces === true && { simulatedPieces: true }) };
   const trunksDeps: TrunksDeps = { db, ari, clock, secretKey: deps.secretKey, file: deps.trunksFile, publicIp: deps.publicIp, owner: deps.trunksOwner, schedule: deps.schedule, resolve: deps.resolveName ?? resolveSipName, log };
-  const calls = new AsteriskCalls({ ari, db, clock, log, schedule: deps.schedule });
+  const attendantTickets = createAttendantTickets(clock);
+  const attendants = createAttendantRoom({
+    db,
+    clock,
+    schedule: deps.schedule ?? realSchedule,
+    now: deps.now ?? (() => performance.now()),
+    log,
+    tickets: attendantTickets,
+    hangupChannel: (channelId) => ari.hangup(channelId),
+  });
+  const attendantDispatch = await startAttendantDispatch({ db, clock, schedule: deps.schedule ?? realSchedule, secretKey: deps.secretKey, log, net: deps.attendantNet });
+  const calls = new AsteriskCalls({ ari, db, clock, log, schedule: deps.schedule, attendants });
   const sessions = new Set<CallSession>();
   // Recados em curso, com o ciclo de vida próprio: não são conversas, e não atendem a pedido de
   // parar gravação (`stopRecordingOfLiveCall`).
@@ -144,6 +169,16 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
         return;
       }
       const { call, transport } = attached;
+      // O número toca direto para os atendentes do AU: a sala segura quem ligou, sem conversa.
+      if (call.attendant?.origin === "line") {
+        void attendants.ring({ organizationId: call.organizationId, callId: call.callId, origin: "line", leg: transport });
+        return;
+      }
+      // A saída do atendente: atenderam, e a sala liga o áudio ao navegador dele.
+      if (call.attendant?.origin === "attendant_outbound") {
+        attendants.answered({ callId: call.callId, leg: transport });
+        return;
+      }
       if (call.unavailable) {
         void playUnavailable(transport, { callId: call.callId, ...call.unavailable }, log);
         return;
@@ -258,7 +293,22 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
   };
   void unpairDeletingOrganizations({ db, options: deps.wacalls ?? { token: "" }, log, now: () => clock.now() }).finally(unpairLater);
 
-  const webCalls = await startWebCalls({ db, clock, session: sessionDeps, port: deps.webPort, host: deps.host, schedule: deps.schedule, now: deps.now, log, onSession: track });
+  const webCalls = await startWebCalls({
+    db,
+    clock,
+    session: sessionDeps,
+    port: deps.webPort,
+    host: deps.host,
+    schedule: deps.schedule,
+    now: deps.now,
+    log,
+    onSession: track,
+    // O socket do navegador do atendente, na mesma porta (§5.2): o Caddy tira `/voz/voice-ws`.
+    routes: new Map([
+      ["/atendente", attendants.upgrade],
+      ["/voice-ws/atendente", attendants.upgrade],
+    ]),
+  });
 
   const api = await startInternalApi({
     port: deps.internalPort,
@@ -272,7 +322,35 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
       },
       // O arquivo é um só para a instalação: aplicar a linha de uma organização regrava todas.
       applyTrunks: () => applyTrunks(trunksDeps),
-      outbound: (input) => startOutboundCall({ db, ari, clock, calls, log }, input),
+      outbound: async (input) => {
+        // O `refine` da API garante `agentId` no modo `ai` e `requestedBy` no modo `attendant`.
+        const call: OutboundInput =
+          input.mode === "attendant" && input.requestedBy
+            ? { organizationId: input.organizationId, toE164: input.toE164, mode: "attendant", requestedBy: input.requestedBy }
+            : { organizationId: input.organizationId, toE164: input.toE164, agentId: input.agentId ?? "", ...(input.requestedBy && { requestedBy: input.requestedBy }) };
+        // A saída do atendente entra na sala antes do `originate` (o canal pode cair ou atender antes de ele
+        // voltar). O passe vale já: o navegador ouve `ringing` até atenderem. Se o `originate` falhar, a
+        // sala a esquece e o passe deixa de valer; o AU recebe o erro.
+        let pass: { ticket: string; expiresInSeconds: number } | undefined;
+        const started = await startOutboundCall(
+          { db, ari, clock, calls, log },
+          call,
+          "mode" in call ? { beforeDial: (callId) => (pass = attendants.expectOutbound({ organizationId: call.organizationId, callId, userId: call.requestedBy })) } : {},
+        );
+        if (!("callId" in started) || !pass) return started;
+        return { ...started, ...pass };
+      },
+      attendants: {
+        claim: async (input) => {
+          const result = await attendants.claim(input);
+          return "code" in result ? { code: result.code, message: CLAIM_MESSAGES[result.code] } : result;
+        },
+        hangup: async (input) => {
+          const result = await attendants.hangup(input);
+          return "code" in result ? CALL_NOT_FOUND : result;
+        },
+        state: async (input) => (await attendants.state(input)) ?? CALL_NOT_FOUND,
+      },
       web: (input) => webCalls.request(input),
       stopRecording: (input) => stopRecordingOfLiveCall(sessions, input),
       whatsappCalls,
@@ -307,6 +385,7 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
     internalPort: api.port,
     webPort: webCalls.port,
     calls,
+    attendants,
     async close() {
       closed = true;
       stopRefresh();
@@ -323,6 +402,8 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
       await Promise.all([...sessions].map((session) => session.done));
       await Promise.all([...voicemails].map((session) => session.done));
       await Promise.all([...ivrs].map((session) => session.done));
+      await attendants.close();
+      await attendantDispatch.close();
       await audioSocket.close();
       await webCalls.close();
       await approvals.close();

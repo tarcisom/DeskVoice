@@ -1,4 +1,5 @@
 import { lockCall, type Clock, type OrgQuery } from "@deskvoice/core";
+import { ATTENDANTS_TARGET } from "@deskvoice/tools";
 import { panelNotice } from "./panel-notice";
 
 /** `DIALSTATUS` de quem ligou desistindo no meio: não foi a equipe que deixou de atender. */
@@ -34,10 +35,11 @@ export async function noticeUnansweredTransfer(
       where c.id = $1`,
     [call.callId],
   );
+  const to = call.transferTo === ATTENDANTS_TARGET ? "os atendentes do Atendimento Único" : call.transferTo;
   const lines = [
     dialStatus === CALLER_HANGUP
-      ? `Quem ligou desligou antes de a transferência para ${call.transferTo} completar.`
-      : `Ninguém atendeu a transferência para ${call.transferTo} (${dialStatus}).`,
+      ? `Quem ligou desligou antes de a transferência para ${to} completar.`
+      : `Ninguém atendeu a transferência para ${to} (${dialStatus}).`,
   ];
   if (returned) lines.push("A ligação voltou para o agente, e ele não deixou recado nem pendência.");
   if (briefing?.from_e164) lines.push(`Quem ligou: ${briefing.from_e164}.`);

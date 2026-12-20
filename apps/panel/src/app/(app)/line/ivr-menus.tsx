@@ -403,8 +403,9 @@ export function IvrMenusPanel({ menus, agents, numbers, onChanged }: { menus: Iv
 }
 
 /**
- * O "Atende" de um número: a IA (o agente do número, como sempre) ou um menu por teclas. O menu sem
- * anúncio aparece marcado; a API recusa, e a frase da recusa diz o que fazer.
+ * O "Atende" de um número: a IA (o agente do número, como sempre), um menu por teclas ou os atendentes
+ * do Atendimento Único (Etapas 3 e 4: toca na tela deles, sem agente nem menu). O menu sem anúncio
+ * aparece marcado; a API recusa, e a frase da recusa diz o que fazer.
  */
 export function NumberAnswer({
   entry,
@@ -415,12 +416,12 @@ export function NumberAnswer({
   entry: PhoneNumber;
   menus: IvrMenu[];
   agentSelect: ReactNode;
-  onChange(body: { mode: "ai" | "ivr"; ivrMenuId?: string }): void;
+  onChange(body: { mode: "ai" | "ivr" | "attendants"; ivrMenuId?: string }): void;
 }) {
   const t = useDict(ptBR, en, es);
   const canConfigure = useCanConfigure();
   const [choosing, setChoosing] = useState(false);
-  const mode = entry.mode === "ivr" || choosing ? "ivr" : "ai";
+  const mode = entry.mode === "ivr" || choosing ? "ivr" : entry.mode === "attendants" ? "attendants" : "ai";
   return (
     <div className="grid gap-1.5">
       <Select
@@ -428,16 +429,19 @@ export function NumberAnswer({
         disabled={!canConfigure}
         value={mode}
         onChange={(event) => {
-          if (event.target.value === "ai") {
-            setChoosing(false);
-            if (entry.mode === "ivr") onChange({ mode: "ai" });
-          } else setChoosing(true);
+          const next = event.target.value;
+          if (next === "ivr") return setChoosing(true);
+          setChoosing(false);
+          // O menu só grava quando um é escolhido; a IA e os atendentes gravam na hora.
+          if (next === "attendants" && entry.mode !== "attendants") onChange({ mode: "attendants" });
+          if (next === "ai" && (entry.mode === "ivr" || entry.mode === "attendants")) onChange({ mode: "ai" });
         }}
       >
         <option value="ai">{t.answersAi}</option>
         <option value="ivr">{t.answersIvr}</option>
+        <option value="attendants">{t.answersAttendants}</option>
       </Select>
-      {mode === "ai" ? (
+      {mode === "attendants" ? null : mode === "ai" ? (
         agentSelect
       ) : (
         <Select

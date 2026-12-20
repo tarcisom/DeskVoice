@@ -156,6 +156,20 @@ describe("agents", () => {
     expect(createdOff.data).toMatchObject({ transferReturnsToAgent: false });
   });
 
+  it("keeps where the transfer goes: the number by default, or the Atendimento Único attendants", async () => {
+    const created = await call(createAgent, { method: "POST", cookie: owner, body: { name: "Atendentes", engine: "simulated", transferTarget: "attendants" } });
+    expect(created.data).toMatchObject({ transferTarget: "attendants" });
+    const id = (created.data as { id: string }).id;
+    expect(await stored("select transfer_target from agents where id = $1", [id])).toEqual({ transfer_target: "attendants" });
+    // Mudar outro campo não troca o destino.
+    expect((await call(patchAgent, { method: "PATCH", cookie: owner, params: { id }, body: { enabled: false } })).data).toMatchObject({ transferTarget: "attendants" });
+    const back = await call(patchAgent, { method: "PATCH", cookie: owner, params: { id }, body: { transferTarget: "e164" } });
+    expect([back.status, back.data]).toMatchObject([200, { transferTarget: "e164" }]);
+    expect((await call(createAgent, { method: "POST", cookie: owner, body: { name: "Padrão", engine: "simulated" } })).data).toMatchObject({ transferTarget: "e164" });
+    const refused = await call(createAgent, { method: "POST", cookie: owner, body: { name: "Fila", engine: "simulated", transferTarget: "fila" } });
+    expect([refused.status, refused.code]).toEqual([400, "validation_error"]);
+  });
+
   it("keeps the \"are you still there?\" switch: on when absent, off when chosen, and untouched by saving another field", async () => {
     const created = await call(createAgent, { method: "POST", cookie: owner, body: { name: "Calado", engine: "simulated" } });
     expect(created.data).toMatchObject({ callerIdleGuard: true });

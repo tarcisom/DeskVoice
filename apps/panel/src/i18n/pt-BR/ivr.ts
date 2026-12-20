@@ -51,6 +51,7 @@ const ivr = {
   answers: "Atende",
   answersAi: "IA (o agente)",
   answersIvr: "Menu por teclas",
+  answersAttendants: "Toca para os atendentes do Atendimento Único",
   chooseMenu: "Escolha o menu",
   menuNotReady: "(sem anúncio)",
 };

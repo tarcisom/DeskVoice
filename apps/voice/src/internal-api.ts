@@ -19,7 +19,12 @@ type Refusal = { code: string; message: string };
 export interface InternalApiHandlers {
   health(): Promise<VoiceHealth>;
   applyTrunks(input: { organizationId: string }): Promise<object>;
-  outbound(input: { organizationId: string; agentId: string; toE164: string }): Promise<{ callId: string } | Refusal>;
+  /**
+   * Liga para fora. `mode: "ai"` (o padrão): o agente conversa; `requestedBy` diz que o AU pediu, e o
+   * resultado volta a ele (`outbound_result`). `mode: "attendant"`: quem fala é o atendente do AU pelo
+   * navegador, e a resposta traz o passe do socket dele (§5.1).
+   */
+  outbound(input: OutboundRequest): Promise<{ callId: string; ticket?: string; expiresInSeconds?: number } | Refusal>;
   simulate(input: { organizationId: string; agentId: string; fromE164?: string | null }): Promise<{ callId: string } | Refusal>;
   /**
    * Teste do agente (fatia 7b): grava a rodada e devolve o id na hora; a conversa segue em segundo
@@ -38,6 +43,12 @@ export interface InternalApiHandlers {
   stopRecording(input: { organizationId: string; callId: string; userId: string; reason: string | null }): Promise<{ recording: RecordingStop } | Refusal>;
   /** Ligação pelo WhatsApp: o estado do número no WaCalls, conectar por QR Code e desconectar. */
   whatsappCalls: WhatsAppCallsHandlers;
+  /** Os atendentes do AU (Etapas 3 e 4, §5.1): o painel repassa o que o AU pede pelas rotas de serviço. */
+  attendants: {
+    claim(input: { organizationId: string; callId: string; userId: string }): Promise<{ ticket: string; expiresInSeconds: number } | Refusal>;
+    hangup(input: { organizationId: string; callId: string }): Promise<{ ok: true } | Refusal>;
+    state(input: { organizationId: string; callId: string }): Promise<{ callId: string; status: "ringing" | "claimed" | "connected" | "ended"; claimedBy: string | null; endedReason: string | null } | Refusal>;
+  };
 }
 
 export interface InternalApiOptions {
@@ -51,7 +62,20 @@ export interface InternalApiOptions {
 
 const MAX_BODY_BYTES = 64 * 1024;
 const organization = z.strictObject({ organizationId: z.uuid() });
-const outbound = z.strictObject({ organizationId: z.uuid(), agentId: z.uuid(), toE164: z.string().min(1).max(40) });
+// O `userId` do AU é opaco (não é UUID nosso): só o tamanho é conferido.
+const userIdSchema = z.string().min(1).max(200);
+const outbound = z
+  .strictObject({
+    organizationId: z.uuid(),
+    toE164: z.string().min(1).max(40),
+    agentId: z.uuid().optional(),
+    mode: z.enum(["ai", "attendant"]).default("ai"),
+    requestedBy: userIdSchema.optional(),
+  })
+  .refine((body) => (body.mode === "ai" ? body.agentId !== undefined : body.requestedBy !== undefined), { message: "mode ai needs agentId; mode attendant needs requestedBy" });
+export type OutboundRequest = z.output<typeof outbound>;
+const attendantCall = z.strictObject({ organizationId: z.uuid(), callId: z.uuid() });
+const attendantClaim = attendantCall.extend({ userId: userIdSchema });
 const simulate = z.strictObject({ organizationId: z.uuid(), agentId: z.uuid(), fromE164: z.string().regex(/^\+[1-9]\d{7,14}$/).nullable().optional() });
 const webPlayground = z.strictObject({ scenarioId: z.uuid().nullable(), realEffects: z.boolean() });
 const web = z.strictObject({ organizationId: z.uuid(), agentId: z.uuid(), userId: z.uuid(), playground: webPlayground.optional() });
@@ -68,6 +92,9 @@ class HttpError extends Error {
     super(message);
   }
 }
+
+/** A recusa (`{ code, message }`) responde 409; o resto, 200. */
+const refusalOr409 = (result: object): { status: number; body: object } => ({ status: "code" in result ? 409 : 200, body: result });
 
 // Compara os resumos, que têm sempre o mesmo tamanho: o tempo não revela o tamanho nem o começo do token.
 const digest = (text: string): Buffer => createHash("sha256").update(text).digest();
@@ -134,6 +161,9 @@ export function startInternalApi(options: InternalApiOptions): Promise<{ port: n
       const result = await handlers.agentTestState(await readJson(request, agentTestState));
       return { status: "textMode" in result ? 200 : 409, body: result };
     }
+    if (key === "POST /attendants/claim") return refusalOr409(await handlers.attendants.claim(await readJson(request, attendantClaim)));
+    if (key === "POST /attendants/hangup") return refusalOr409(await handlers.attendants.hangup(await readJson(request, attendantCall)));
+    if (key === "POST /attendants/state") return refusalOr409(await handlers.attendants.state(await readJson(request, attendantCall)));
     if (key === "POST /calls/web") {
       const result = await handlers.web(await readJson(request, web));
       return { status: "callId" in result ? 200 : 409, body: result };
