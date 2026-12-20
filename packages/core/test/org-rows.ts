@@ -106,6 +106,8 @@ export function organizationFactories(nextAccount: () => string): Record<string,
     update_agent_status: (organization_id) => ({ organization_id, last_seen_at: at, announced_version: "0.1.0" }),
     whatsapp_sessions: (organization_id) => ({ organization_id, session_name: unique("session") }),
     whatsapp_call_sessions: (organization_id) => ({ organization_id, session_name: unique("call-session") }),
+    // A sessão do WaCalls de outro sistema que a organização adotou: o nome é só `[A-Za-z0-9_-]`.
+    whatsapp_call_adoptions: (organization_id) => ({ organization_id, session_name: `org_${randomUUID().replaceAll("-", "")}`, adopted_at: at }),
     organization_events: (organization_id, p) => ({ organization_id, at, kind: "isolation_probe", actor_user_id: p.users?.id, payload: {} }),
     share_links: (organization_id, p) => ({
       organization_id,
