@@ -39,6 +39,7 @@ export * from "./retention";
 export * from "./routing";
 export * from "./secrets";
 export * from "./service-organizations";
+export * from "./service-voice";
 export * from "./sso-tickets";
 export * from "./drop-follow-up";
 export * from "./inbound-seen";

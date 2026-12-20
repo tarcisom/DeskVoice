@@ -62,14 +62,14 @@ export function serviceError(error: unknown): unknown {
  */
 export function handleService<S extends ZodType = ZodType<undefined>>(
   options: { support: false; body?: S },
-  fn: (args: { body: z.output<S>; deps: ServerDeps; id: string }) => Promise<unknown>,
+  fn: (args: { body: z.output<S>; deps: ServerDeps; id: string; params: Record<string, string> }) => Promise<unknown>,
 ): ReturnType<typeof handlePublic> {
   return handlePublic({ support: options.support }, async ({ request, deps, params }) => {
     requireServiceToken(request, deps.serviceToken);
     if (params.id !== undefined && !UUID.test(params.id)) throw notFound();
     const body = await parseBody(request, options.body);
     try {
-      return await fn({ body, deps, id: params.id ?? "" });
+      return await fn({ body, deps, id: params.id ?? "", params });
     } catch (error) {
       throw serviceError(error);
     }
