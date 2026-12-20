@@ -91,14 +91,30 @@ export interface WhatsAppCalls extends WhatsAppCallsHandlers {
   /** Passa a ouvir o WaCalls já (na partida, quando alguma organização pediu o serviço). */
   listen(): void;
   close(): void;
+  /** Quantas sessões têm estado de pareamento guardado aqui. Só as próprias contam: diagnóstico e teste. */
+  knownPairings(): number;
 }
 
 export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: Schedule; log: Logger; answer?: WhatsAppAnswerDeps }): WhatsAppCalls {
   const answering = deps.answer ? createAnswering(options, deps.answer, deps.schedule, deps.log) : null;
-  // Por id de sessão do WaCalls, de toda organização: o SSE é um só para a instalação. Quem lê só
-  // recebe o da própria organização, porque a sessão é achada pelo nome com o id dela.
+  // Por id de sessão do WaCalls, só das sessões PRÓPRIAS desta instalação (`deskvoice_<id>`): o SSE é
+  // um só e traz também o pareamento das sessões de outro sistema (o Atendimento Único), que não são
+  // guardadas aqui. Quem lê só recebe o da própria organização, porque a sessão é achada pelo nome.
   const pairing = new Map<string, Pairing>();
+  // Os ids das sessões próprias, aprendidos pela lista (`ours`) e pela criação.
+  const ownIds = new Set<string>();
+  // O primeiro QR Code sai no SSE antes de a criação devolver o id: enquanto alguma criação está em
+  // curso, o pareamento de id ainda desconhecido espera aqui, e só o da sessão criada fica.
+  let creating = 0;
+  const unclaimed = new Map<string, Pairing>();
   let events: WacallsEvents | null = null;
+
+  const remember = (sessionId: string, value: Pairing | null): void => {
+    const target = ownIds.has(sessionId) ? pairing : creating > 0 ? unclaimed : null;
+    if (!target) return;
+    if (value) target.set(sessionId, value);
+    else target.delete(sessionId);
+  };
 
   // O SSE só abre quando alguém usa a ligação pelo WhatsApp: em instalação sem o serviço, um processo
   // tentando de 30 em 30 segundos falar com um contêiner que não existe só faria barulho no registro.
@@ -107,9 +123,9 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
       options,
       (event) => {
         if (event.type !== "auth-state") return answering?.onEvent(event);
-        if (event.paired) pairing.delete(event.sessionId);
-        else if (event.state === "logged_out") pairing.set(event.sessionId, { qr: null, ended: true });
-        else if (event.qr) pairing.set(event.sessionId, { qr: event.qr, ended: false });
+        if (event.paired) remember(event.sessionId, null);
+        else if (event.state === "logged_out") remember(event.sessionId, { qr: null, ended: true });
+        else if (event.qr) remember(event.sessionId, { qr: event.qr, ended: false });
       },
       deps,
     );
@@ -118,7 +134,9 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
 
   const ours = async (organizationId: string): Promise<WacallsSession[]> => {
     const name = wacallsSessionName(organizationId);
-    return (await wacallsListSessions(options)).filter((session) => session.name === name);
+    const found = (await wacallsListSessions(options)).filter((session) => session.name === name);
+    for (const session of found) ownIds.add(session.id);
+    return found;
   };
 
   function stateOf(sessions: WacallsSession[]): WhatsAppCallsState {
@@ -168,8 +186,18 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
         for (const stale of current) {
           await wacallsDeleteSession(options, stale.id);
           pairing.delete(stale.id);
+          ownIds.delete(stale.id);
         }
-        await wacallsCreateSession(options, wacallsSessionName(organizationId));
+        creating += 1;
+        try {
+          const id = await wacallsCreateSession(options, wacallsSessionName(organizationId));
+          ownIds.add(id);
+          const early = unclaimed.get(id);
+          if (early) pairing.set(id, early);
+        } finally {
+          creating -= 1;
+          if (creating === 0) unclaimed.clear();
+        }
         return stateOf(await ours(organizationId));
       }),
 
@@ -180,6 +208,7 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
           if (isPaired(session)) await wacallsLogoutSession(options, session.id);
           await wacallsDeleteSession(options, session.id);
           pairing.delete(session.id);
+          ownIds.delete(session.id);
         }
         return { session: null };
       }),
@@ -191,6 +220,8 @@ export function createWhatsAppCalls(options: WacallsOptions, deps: { schedule: S
     close() {
       events?.stop();
     },
+
+    knownPairings: () => pairing.size,
   };
 }
 

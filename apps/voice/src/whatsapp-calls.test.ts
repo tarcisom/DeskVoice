@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { silentLogger } from "./log";
 import { WACALLS_TOKEN, startFakeWacalls } from "./testing/fake-wacalls";
 import { manualTime, waitFor } from "./testing/helpers";
-import { phoneOfJid, wacallsSessionName } from "./wacalls-client";
+import { phoneOfJid, wacallsCreateSession, wacallsSessionName } from "./wacalls-client";
 import { createWhatsAppCalls, type WhatsAppCallsState } from "./whatsapp-calls";
 
 // Dois ids com os mesmos 8 primeiros caracteres: o nome da sessão precisa do id inteiro.
@@ -124,6 +124,21 @@ describe("ligação pelo WhatsApp: parear pelo processo de voz", { timeout: 30_0
     await waitFor(() => wacalls.streams() === 1, "the events stream again");
     wacalls.nextQr(ours());
     await waitFor(async () => (session(await channel.state({ organizationId: ORG })) as { qr: string }).qr === "QR-s1-2", "the code after reconnecting");
+  });
+
+  it("o código e o estado de pareamento de uma sessão de outro sistema não ficam guardados aqui", async () => {
+    await channel.connect({ organizationId: ORG });
+    await waitFor(() => wacalls.streams() === 1, "the events stream");
+    // A sessão de outro sistema da mesma instalação pareia pelo mesmo WaCalls (o SSE é um só).
+    await wacallsCreateSession(wacalls.options, "org_outro_sistema");
+    const foreign = wacalls.byName("org_outro_sistema");
+    if (!foreign) throw new Error("no foreign session");
+    wacalls.nextQr(foreign);
+    wacalls.expire(foreign);
+    // O código seguinte da própria chega depois de tudo isso: quando ele aparece, o resto já passou.
+    wacalls.nextQr(ours());
+    await waitFor(async () => (session(await channel.state({ organizationId: ORG })) as { qr: string }).qr === "QR-s1-2", "the own second code");
+    expect(channel.knownPairings()).toBe(1);
   });
 
   it("o telefone sai do JID com aparelho; número oculto (@lid) não é telefone", () => {
