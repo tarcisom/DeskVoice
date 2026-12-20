@@ -4,6 +4,7 @@
 // `error.reason`.
 import { FOUNDING_ORGANIZATION_KEY, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
+import { clearInstallationState, openTestDbs } from "../../../../../../../packages/core/test/helpers";
 import { SERVICE_TOKEN, call, startPanel, type Result } from "../../../../../test/kit";
 import { GET as capabilities } from "./organizations/[id]/voice/capabilities/route";
 import { GET as callState } from "./organizations/[id]/voice/calls/[callId]/route";
@@ -13,9 +14,13 @@ import { POST as outbound } from "./organizations/[id]/voice/calls/outbound/rout
 import { POST as createOrganization } from "./organizations/route";
 
 const panel = startPanel();
+// O dono do schema, só para devolver a instalação ao começo em volta do teste da fundadora.
+const { app: spare, owner } = openTestDbs();
 const created: string[] = [];
 afterAll(async () => {
   await withSystem(panel.app, (q) => q.exec("delete from organizations where id = any($1::uuid[])", [created.splice(0)]));
+  await spare.close();
+  await owner.close();
   await panel.close();
 });
 const AUTH = { authorization: `Bearer ${SERVICE_TOKEN}` };
@@ -50,9 +55,8 @@ describe("rotas de voz do serviço integrado", () => {
 
   it("a fundadora e a organização que não existe ficam fora de alcance: 404 sem falar com o motor", async () => {
     const founding = await create();
-    await withSystem(panel.app, (q) =>
-      q.exec("insert into installation_settings (key, value) values ($1, to_jsonb($2::text)) on conflict (key) do update set value = excluded.value", [FOUNDING_ORGANIZATION_KEY, founding]),
-    );
+    await clearInstallationState(owner);
+    await withSystem(panel.app, (q) => q.exec("insert into installation_settings (key, value) values ($1, to_jsonb($2::text))", [FOUNDING_ORGANIZATION_KEY, founding]));
     try {
       voiceAnswers({
         "/calls/outbound": [200, { callId: CALL, ticket: "tk", expiresInSeconds: 60 }],
@@ -71,7 +75,7 @@ describe("rotas de voz do serviço integrado", () => {
       }
       expect(panel.voice.requests.length).toBe(asked);
     } finally {
-      await withSystem(panel.app, (q) => q.exec("delete from installation_settings where key = $1", [FOUNDING_ORGANIZATION_KEY]));
+      await clearInstallationState(owner);
     }
   });
 
