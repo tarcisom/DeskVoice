@@ -517,7 +517,12 @@ function createAnswering(options: WacallsOptions, deps: WhatsAppAnswerDeps, sche
         organizationId,
         callId,
         entry.ended ? "caller_hangup" : "whatsapp_answer_failed",
-        entry.ended ? undefined : `Uma ligação pelo WhatsApp de ${from ?? "um número que o WhatsApp não informou"} não pôde ser atendida pelo agente: ${detail}. Ela continuou tocando no celular. Confira a linha Ligação pelo WhatsApp em Saúde.`,
+        entry.ended
+          ? undefined
+          : adopted
+            ? // A sessão é do outro sistema: a Saúde daqui não a mostra, e quem cuida da ligação é ele.
+              `Uma ligação pelo WhatsApp de ${from ?? "um número que o WhatsApp não informou"} não pôde ser atendida pelo agente: ${detail}. Ela ficou com o sistema integrado, que conectou o número.`
+            : `Uma ligação pelo WhatsApp de ${from ?? "um número que o WhatsApp não informou"} não pôde ser atendida pelo agente: ${detail}. Ela continuou tocando no celular. Confira a linha Ligação pelo WhatsApp em Saúde.`,
       );
       return false;
     }

@@ -780,6 +780,22 @@ describe("ligação pelo WhatsApp: sessão adotada de outro sistema", { timeout:
     expect(call.status).toBe("ringing");
   });
 
+  it("M2: o WaCalls recusa o atendimento da adotada: o aviso diz que a ligação ficou com o sistema integrado, sem mandar à Saúde", async () => {
+    const { organizationId, ring } = await adopted("wa-adopted-accept-refused");
+    wacalls.state.refuseAccept = true;
+    const call = ring();
+    const [failed] = await waitFor(async () => {
+      const calls = await callsOf(app, organizationId);
+      return calls[0]?.status === "failed" ? calls : null;
+    }, "the failed call");
+    expect(failed).toMatchObject({ end_reason: "whatsapp_answer_failed" });
+    const body = (await notificationsOf(app, organizationId))[0]?.body ?? "";
+    expect(body).toMatch(/não pôde ser atendida pelo agente: .*Ela ficou com o sistema integrado, que conectou o número\.$/);
+    expect(body).not.toMatch(/Saúde|continuou tocando no celular/);
+    expect(callPaths(call)).toEqual(["POST webrtc", "POST accept"]);
+    wacalls.hangUp(call);
+  });
+
   it("I1: `DeskVoice_<id>` de outro sistema não é sessão própria: a da organização apagada não é despareada, e a da ativa não a atende", async () => {
     const logged = await listenWithLog();
     const gone = await createOrganization(app, "wa-case-gone");
