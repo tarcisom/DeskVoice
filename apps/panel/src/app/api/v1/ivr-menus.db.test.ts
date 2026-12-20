@@ -168,6 +168,20 @@ describe("T11: o número em `ivr`", () => {
     const back = await call(patchNumber, { method: "PATCH", cookie: owner, params: { id: number }, body: { mode: "ai" } });
     expect(back.data).toMatchObject({ mode: "ai", ivrMenuId: null });
   });
+
+  it("toca para os atendentes do Atendimento Único: sem menu, aparece assim na lista, e sair do menu para eles solta o menu", async () => {
+    const number = await newNumber();
+    const saved = await call(patchNumber, { method: "PATCH", cookie: owner, params: { id: number }, body: { mode: "attendants" } });
+    expect([saved.status, saved.data]).toMatchObject([200, { mode: "attendants", ivrMenuId: null }]);
+    expect((await call(listNumbers, { cookie: owner })).data).toContainEqual(expect.objectContaining({ id: number, mode: "attendants", ivrMenuId: null }));
+    const menu = await newMenu("Antes dos atendentes");
+    await upload(menu, wav());
+    await call(patchNumber, { method: "PATCH", cookie: owner, params: { id: number }, body: { mode: "ivr", ivrMenuId: menu } });
+    const attendants = await call(patchNumber, { method: "PATCH", cookie: owner, params: { id: number }, body: { mode: "attendants" } });
+    expect(attendants.data).toMatchObject({ mode: "attendants", ivrMenuId: null });
+    expect(await stored("select mode, ivr_menu_id from phone_numbers where id = $1", [number])).toEqual({ mode: "attendants", ivr_menu_id: null });
+    expect((await call(patchNumber, { method: "PATCH", cookie: owner, params: { id: number }, body: { mode: "fila" } })).status).toBe(400);
+  });
 });
 
 describe("T11: o anúncio", () => {

@@ -51,6 +51,8 @@ interface Draft {
   /** As integrações que o `call_webhook` pode chamar, pelo nome; vazia de fábrica. */
   allowedWebhooks: string[];
   transferTo: string;
+  /** Para onde a transferência vai: o número, ou os atendentes do Atendimento Único (que sempre voltam para o agente). */
+  transferTarget: "e164" | "attendants";
   /** Ninguém atendeu a transferência: a ligação volta para o agente. Ligada de fábrica. */
   transferReturns: boolean;
   /** O "ainda está aí?" quando quem ligou fica calado (decisão B). Ligada de fábrica. */
@@ -79,7 +81,7 @@ interface Draft {
   pieces: PipelinePieces;
 }
 
-const BLANK: Draft = { name: "", roleLabel: "", greeting: "", instructions: "", engine: "", voiceId: "", language: "pt-BR", tools: [], allowedWebhooks: [], transferTo: "", transferReturns: true, callerIdleGuard: true, maxMinutes: "10", costCeiling: "5.00", enabled: true, followUpOwner: "", listeningEnvironment: "normal", vocabulary: "", handoffTargets: [], dropFollowUp: "off", dropFollowUpMessage: "", analystId: "", analysis: { kind: "organization" }, pipelineOn: false, pieces: NO_PIECES };
+const BLANK: Draft = { name: "", roleLabel: "", greeting: "", instructions: "", engine: "", voiceId: "", language: "pt-BR", tools: [], allowedWebhooks: [], transferTo: "", transferTarget: "e164", transferReturns: true, callerIdleGuard: true, maxMinutes: "10", costCeiling: "5.00", enabled: true, followUpOwner: "", listeningEnvironment: "normal", vocabulary: "", handoffTargets: [], dropFollowUp: "off", dropFollowUpMessage: "", analystId: "", analysis: { kind: "organization" }, pipelineOn: false, pieces: NO_PIECES };
 
 // Todo campo do rascunho tem a aba dele: um campo novo sem aba não compila.
 const DRAFT_TABS: Record<keyof Draft, AgentTab> = DRAFT_TAB;
@@ -104,6 +106,7 @@ const toDraft = (agent: AgentWithBrain): Draft => ({
   tools: agent.tools,
   allowedWebhooks: agent.allowedWebhooks ?? [],
   transferTo: formatPhone(agent.transferTo),
+  transferTarget: agent.transferTarget === "attendants" ? "attendants" : "e164",
   transferReturns: agent.transferReturnsToAgent ?? true,
   callerIdleGuard: agent.callerIdleGuard ?? true,
   maxMinutes: String(Math.round(agent.maxCallSeconds / 60)),
@@ -313,6 +316,7 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
         language: draft.language,
         tools: draft.tools,
         transferTo: draft.transferTo,
+        transferTarget: draft.transferTarget,
         transferReturnsToAgent: draft.transferReturns,
         callerIdleGuard: draft.callerIdleGuard,
         maxCallSeconds: Math.round(Number(draft.maxMinutes) * 60),
@@ -617,13 +621,26 @@ export default function AgentPage({ params }: { params: Promise<{ id: string }> 
             </Panel>
 
             <Panel title={t.transfer}>
-              <Field label={t.transferTo} hint={t.transferHint}>
-                <TextInput mono type="tel" value={draft.transferTo} onChange={(event) => set("transferTo", event.target.value)} />
-              </Field>
-              <div className="mt-4 grid gap-1">
-                <Switch checked={draft.transferReturns} onChange={(next) => set("transferReturns", next)} label={t.transferReturns} />
-                <p className="text-[0.87rem] text-muted">{t.transferReturnsHint}</p>
+              <div className="mb-4 max-w-md">
+                <Field label={t.transferTarget} hint={t.transferTargetHint}>
+                  <Select value={draft.transferTarget} onChange={(event) => set("transferTarget", event.target.value === "attendants" ? "attendants" : "e164")}>
+                    <option value="e164">{t.transferTargetE164}</option>
+                    <option value="attendants">{t.transferTargetAttendants}</option>
+                  </Select>
+                </Field>
               </div>
+              {/* Com os atendentes, não há número, e a volta para o agente é sempre ligada (F5). */}
+              {draft.transferTarget === "attendants" ? null : (
+                <>
+                  <Field label={t.transferTo} hint={t.transferHint}>
+                    <TextInput mono type="tel" value={draft.transferTo} onChange={(event) => set("transferTo", event.target.value)} />
+                  </Field>
+                  <div className="mt-4 grid gap-1">
+                    <Switch checked={draft.transferReturns} onChange={(next) => set("transferReturns", next)} label={t.transferReturns} />
+                    <p className="text-[0.87rem] text-muted">{t.transferReturnsHint}</p>
+                  </div>
+                </>
+              )}
             </Panel>
             <Panel title={t.handoff} description={t.handoffLead}>
               {team.data && others.length === 0 ? <p className="text-muted">{t.handoffEmpty}</p> : null}

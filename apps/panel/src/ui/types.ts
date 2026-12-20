@@ -36,6 +36,8 @@ export interface Agent {
   maxCallSeconds: number;
   costCeilingCents: number;
   transferTo: string | null;
+  /** Para onde `transfer_to_human` leva: o número (`e164`) ou os atendentes do Atendimento Único. Agente gravado antes do campo pode chegar sem ele: vale `e164`. */
+  transferTarget?: "e164" | "attendants";
   /** Ninguém atendeu a transferência: a ligação volta para o agente. Agente gravado antes do campo existir pode chegar sem ele: vale `true`. */
   transferReturnsToAgent?: boolean;
   /** O "ainda está aí?" quando quem ligou fica calado. Agente gravado antes do campo existir pode chegar sem ele: vale `true`. */
@@ -250,7 +252,7 @@ export interface PhoneNumber {
   agentId: string | null;
   agentName?: string | null;
   /** `ai`: atende o agente. `ivr`: atende o menu por teclas `ivrMenuId`. */
-  mode?: "ai" | "ivr";
+  mode?: "ai" | "ivr" | "attendants";
   ivrMenuId?: string | null;
 }
 

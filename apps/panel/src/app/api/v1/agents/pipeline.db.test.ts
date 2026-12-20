@@ -302,6 +302,7 @@ describe("o agente sem pipeline fica como era", () => {
         "maxCallSeconds",
         "costCeilingCents",
         "transferTo",
+        "transferTarget",
         "transferReturnsToAgent",
         "callerIdleGuard",
         "followUpOwnerUserId",

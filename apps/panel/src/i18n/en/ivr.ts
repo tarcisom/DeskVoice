@@ -53,6 +53,7 @@ const ivr: IvrDictionary = {
   answers: "Answered by",
   answersAi: "AI (the agent)",
   answersIvr: "Keypad menu",
+  answersAttendants: "Rings the Atendimento Único attendants",
   chooseMenu: "Choose the menu",
   menuNotReady: "(no announcement)",
 };
