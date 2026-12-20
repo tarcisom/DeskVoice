@@ -98,6 +98,14 @@ export const CALL_EVENT_KINDS = [
   "pipeline_turn_failed",
   // O tempo de um turno respondido pelo motor pipeline (R5, fatia 3c-1): um por turno, só números.
   "pipeline_turn_latency",
+  // Atendentes humanos do Atendimento Único (Etapas 3 e 4): a sala de espera tocando, quem pegou,
+  // a ponte de áudio aberta, ninguém pegou em 30 s, o fim com atendente e o evento que o AU não recebeu.
+  "attendants_ringing",
+  "attendant_claimed",
+  "attendant_connected",
+  "attendants_unanswered",
+  "attendant_ended",
+  "attendant_event_failed",
 ] as const;
 
 export type CallEventKind = (typeof CALL_EVENT_KINDS)[number];
