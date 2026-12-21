@@ -9,7 +9,8 @@ const body = z
     mode: z.enum(["attendant", "ai"]),
     agentId: z.uuid().optional(),
     ...userFields,
-    // A referência do contato no AU: validada e não guardada (desvio 13).
+    // A referência do contato no AU: a central a guarda na chamada (`attendant_calls.contact_ref`) e a devolve em cada
+    // evento (§5.3), para o AU achar o pedido quando esta resposta se perde. Vazia = sem referência.
     contactRef: z.string().max(200),
   })
   .refine((input) => input.mode === "attendant" || input.agentId !== undefined, { message: "mode ai needs agentId" });
@@ -31,6 +32,7 @@ export const POST = handleService({ support: false, body }, async ({ body: input
       mode: input.mode,
       ...(input.agentId !== undefined && { agentId: input.agentId }),
       requestedBy: input.userId,
+      ...(input.contactRef !== "" && { contactRef: input.contactRef }),
     });
   } catch (error) {
     throw serviceVoiceError(error);

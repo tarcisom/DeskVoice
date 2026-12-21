@@ -39,6 +39,8 @@ export interface AttendantEventBody {
   userId: string | null;
   reason: string | null;
   summary: string | null;
+  /** O `contactRef` do pedido de saída do AU (§5.1), devolvido em todo evento da chamada; nulo quando o AU não pediu. */
+  contactRef: string | null;
 }
 
 export interface DueAttendantEvent {
@@ -53,12 +55,16 @@ export interface DueAttendantEvent {
  * `next_seq` segue de onde parou: o AU deduplica por (callId, type, seq), e um seq reusado seria descartado lá. A
  * origem e o `created_at` ficam os da primeira vez. Qualquer outro fim (`missed`, `ended`) continua final.
  */
-export async function openAttendantCall(q: OrgQuery, input: { callId: string; origin: AttendantOrigin; requestedBy?: string | null }, at: Date): Promise<void> {
+export async function openAttendantCall(
+  q: OrgQuery,
+  input: { callId: string; origin: AttendantOrigin; requestedBy?: string | null; contactRef?: string | null },
+  at: Date,
+): Promise<void> {
   await q.exec(
-    `insert into attendant_calls (organization_id, call_id, origin, requested_by, created_at) values ($1, $2, $3, $4, $5)
+    `insert into attendant_calls (organization_id, call_id, origin, requested_by, created_at, contact_ref) values ($1, $2, $3, $4, $5, $6)
      on conflict (call_id) do update set terminal_type = null, ended_reason = null, claimed_by = null, claimed_at = null
       where attendant_calls.terminal_type = 'returned_to_ai' and excluded.origin = 'ai_transfer'`,
-    [q.organizationId, input.callId, input.origin, input.requestedBy ?? null, at],
+    [q.organizationId, input.callId, input.origin, input.requestedBy ?? null, at, input.contactRef || null],
   );
 }
 
@@ -113,6 +119,7 @@ interface DueRow {
   to_e164: string | null;
   origin: AttendantOrigin;
   summary: string | null;
+  contact_ref: string | null;
 }
 
 /** Para a instalação inteira: o despachante é um só por processo de voz. */
@@ -135,7 +142,8 @@ export async function claimDueAttendantEvents(db: Db, now: Date, limit = 20): Pr
               calls.direction, calls.from_e164, calls.to_e164,
               -- Na saída da IA, só o resultado é dela: o resto é a IA passando a ligação aos atendentes.
               case when ac.origin = 'ai_outbound' and c.type <> 'outbound_result' then 'ai_transfer' else ac.origin end as origin,
-              case when c.type = 'outbound_result' then calls.summary end as summary
+              case when c.type = 'outbound_result' then calls.summary end as summary,
+              ac.contact_ref
          from claimed c
          join calls on calls.id = c.call_id
          join attendant_calls ac on ac.call_id = c.call_id
@@ -158,6 +166,7 @@ export async function claimDueAttendantEvents(db: Db, now: Date, limit = 20): Pr
       userId: row.user_id,
       reason: row.reason,
       summary: row.summary,
+      contactRef: row.contact_ref,
     },
   }));
 }

@@ -17,6 +17,7 @@ const BODY: AttendantEventBody = {
   userId: "u-1",
   reason: null,
   summary: null,
+  contactRef: null,
 };
 
 describe("eventos de chamada para o AU", () => {
