@@ -137,11 +137,11 @@ describe("rotas de voz do serviço integrado", () => {
     const body = { toE164: "+5531988887777", mode: "attendant", userId: "u-1", userName: "Ana", contactRef: "c-1" };
     voiceAnswers({ "/calls/outbound": [200, { callId: CALL, ticket: "tk", expiresInSeconds: 60 }] });
     expect(await send(outbound, "POST", { id }, body)).toMatchObject({ status: 200, data: { callId: CALL, ticket: "tk", expiresInSeconds: 60 } });
-    expect(panel.voice.requests.at(-1)?.body).toEqual({ organizationId: id, toE164: "+5531988887777", mode: "attendant", requestedBy: "u-1" });
+    expect(panel.voice.requests.at(-1)?.body).toEqual({ organizationId: id, toE164: "+5531988887777", mode: "attendant", requestedBy: "u-1", contactRef: "c-1" });
     const AGENT = "0b000000-0000-4000-8000-000000000002";
     voiceAnswers({ "/calls/outbound": [200, { callId: CALL }] });
     expect(await send(outbound, "POST", { id }, { ...body, mode: "ai", agentId: AGENT })).toMatchObject({ status: 200, data: { callId: CALL } });
-    expect(panel.voice.requests.at(-1)?.body).toEqual({ organizationId: id, toE164: "+5531988887777", mode: "ai", agentId: AGENT, requestedBy: "u-1" });
+    expect(panel.voice.requests.at(-1)?.body).toEqual({ organizationId: id, toE164: "+5531988887777", mode: "ai", agentId: AGENT, requestedBy: "u-1", contactRef: "c-1" });
     const cases: Array<[string, number, string, string | undefined]> = [
       ["outbound_disabled", 409, "outbound_blocked", "outbound_disabled"],
       ["do_not_call", 409, "outbound_blocked", "do_not_call"],

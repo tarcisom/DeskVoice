@@ -243,4 +243,12 @@ describe("API interna", { timeout: 60_000 }, () => {
       ["outbound", { ...base, mode: "ai", agentId: AGENT }],
     ]);
   });
+
+  it("saída: o contactRef do AU passa adiante (opcional, até 200 caracteres)", async () => {
+    const { request, calls } = await api("segredo-interno");
+    const base = { organizationId: ORG, toE164: "+5531999998888", mode: "attendant", requestedBy: "u-1" };
+    expect((await request("POST", "/calls/outbound", { token: "segredo-interno", body: { ...base, contactRef: "c-1" } })).status).toBe(200);
+    expect((await request("POST", "/calls/outbound", { token: "segredo-interno", body: { ...base, contactRef: "x".repeat(201) } })).status).toBe(400);
+    expect(calls).toEqual([["outbound", { ...base, contactRef: "c-1" }]]);
+  });
 });
