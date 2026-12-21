@@ -254,6 +254,17 @@ describe("o atendente liga pelo navegador", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("o contactRef do pedido fica na chamada e volta em cada evento para o AU", async () => {
+    const { organizationId, agentId, ari, deps, posted } = await outboundScene("saida-contact-ref");
+    const started = await startOutboundCall(deps, { organizationId, toE164: TO, agentId, requestedBy: "u-9", contactRef: "c-42" });
+    if (!("callId" in started)) throw new Error("refused");
+    const row = await withSystem(app, (q) => q.one<{ contact_ref: string | null }>("select contact_ref from attendant_calls where call_id = $1", [started.callId]));
+    expect(row).toEqual({ contact_ref: "c-42" });
+    ari.emit({ type: "ChannelDestroyed", channel: { id: started.callId }, cause_txt: "No answer" });
+    await waitFor(() => posted.some((b) => b.callId === started.callId), "outbound_result");
+    expect(posted.filter((b) => b.callId === started.callId)).toEqual([expect.objectContaining({ type: "outbound_result", contactRef: "c-42" })]);
+  });
+
   it("saída do agente sem requestedBy (painel, religação): nada vai para o AU", async () => {
     const { organizationId, agentId, ari, deps, posted } = await outboundScene("saida-painel");
     const started = await startOutboundCall(deps, { organizationId, toE164: TO, agentId });

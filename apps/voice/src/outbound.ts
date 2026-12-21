@@ -20,8 +20,8 @@ export type OutboundResult = { callId: string } | { code: string; message: strin
  * navegador (Etapas 3 e 4, §5.1): a chamada nasce sem agente e a sala dos atendentes a recebe.
  */
 export type OutboundInput =
-  | { organizationId: string; toE164: string; agentId: string; callBackOf?: string; requestedBy?: string }
-  | { organizationId: string; toE164: string; mode: "attendant"; requestedBy: string };
+  | { organizationId: string; toE164: string; agentId: string; callBackOf?: string; requestedBy?: string; contactRef?: string }
+  | { organizationId: string; toE164: string; mode: "attendant"; requestedBy: string; contactRef?: string };
 
 /**
  * Origina uma ligação do agente para `toE164`. Só depois de `checkOutboundAllowed`: não existe
@@ -95,9 +95,11 @@ export async function startOutboundCall(deps: OutboundDeps, input: OutboundInput
       await recordEvent(q, call.id, "call_refused", { reason: decision.code, message: decision.message, to }, clock.now());
       return { code: decision.code, message: decision.message };
     }
-    // Pedida pelo AU: a chamada é de atendente, e cada passo vai para a caixa de saída (§5.3).
-    if (attendant) await openAttendantCall(q, { callId: call.id, origin: "attendant_outbound", requestedBy: attendant.requestedBy }, clock.now());
-    else if (input.requestedBy) await openAttendantCall(q, { callId: call.id, origin: "ai_outbound", requestedBy: input.requestedBy }, clock.now());
+    // Pedida pelo AU: a chamada é de atendente, e cada passo vai para a caixa de saída (§5.3), com o `contactRef` do
+    // pedido. É por ele que o AU acha o pedido quando a resposta deste originate se perdeu (M3).
+    const contactRef = input.contactRef ?? null;
+    if (attendant) await openAttendantCall(q, { callId: call.id, origin: "attendant_outbound", requestedBy: attendant.requestedBy, contactRef }, clock.now());
+    else if (input.requestedBy) await openAttendantCall(q, { callId: call.id, origin: "ai_outbound", requestedBy: input.requestedBy, contactRef }, clock.now());
     return { callId: call.id, trunk };
   });
   if (!("callId" in prepared)) return prepared;

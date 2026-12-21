@@ -36,6 +36,10 @@ on:
         description: "Cortar como MAJOR (só por decisão explícita do dono do projeto)"
         type: boolean
         default: false
+      pre:
+        description: "Pré-versão do fork sobre a mesma base (ex.: au, para X.Y.Z-au.N). Vazio: versão normal"
+        type: string
+        default: ""
   push:
     branches: [main]
 
@@ -72,10 +76,12 @@ jobs:
         id: cut
         env:
           MAJOR: ${{ inputs.major }}
+          PRE: ${{ inputs.pre }}
         run: |
           set -euo pipefail
           flags=()
           if [ "${MAJOR}" = "true" ]; then flags=(--major); fi
+          if [ -n "${PRE}" ]; then flags+=(--pre "${PRE}"); fi
           pnpm exec tsx scripts/release.ts cut "${flags[@]}" | tee "${RUNNER_TEMP}/cut.txt"
           echo "version=$(pnpm exec tsx scripts/release.ts current)" >> "${GITHUB_OUTPUT}"
       - name: Abrir o PR de release

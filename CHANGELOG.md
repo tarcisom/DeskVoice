@@ -3,6 +3,40 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.67.0-au.4] - 2026-12-20
+
+### Corrigido
+
+- **A ligação de saída do atendente não perde o áudio quando a resposta da central demora** Quando o Atendimento Único pedia uma ligação de saída e desistia de esperar a resposta (8 segundos), a central ligava assim mesmo, mas o Atendimento Único não sabia de qual pedido era a ligação: o atendente não recebia o áudio. Agora a central guarda a referência do contato que veio no pedido e a devolve em cada evento da ligação, e o Atendimento Único usa essa referência para achar o pedido e abrir o áudio. A atualização acrescenta uma coluna à tabela das chamadas de atendente; nada a configurar. Crédito: @tarcisom.
+
+## [0.67.0-au.3] - 2026-12-20
+
+### Adicionado
+
+- **Atendentes humanos do Atendimento Único na voz** A linha telefônica pode tocar direto para os atendentes do serviço integrado (o Atendimento Único), e a IA pode transferir a ligação para eles, escolhendo "Os atendentes do Atendimento Único" no bloco Transferência do agente. Se ninguém pega em 30 segundos, a linha dá sinal de ocupado e a transferência volta para a IA. Se a conexão do atendente cai (página recarregada, rede), o cliente ouve o sinal de espera por até 15 segundos enquanto ele volta. O atendente fala pelo navegador, sem SIP e pela mesma porta do painel, e também liga para fora, ele mesmo ou pela IA em nome dele, sempre pela política de ligações de saída. O serviço integrado pede tudo pelas rotas `/api/v1/service/organizations/{id}/voice/...` e recebe cada passo da chamada no endereço do CRM já configurado, com novas tentativas depois de 1, 5 e 30 segundos. A atualização acrescenta duas tabelas e uma coluna em agentes; nada muda para quem não usa o serviço integrado. Crédito: @tarcisom.
+
+## [0.67.0-au.2] - 2026-12-20
+
+### Adicionado
+
+- **Atender a ligação do WhatsApp de um número conectado por outro sistema** O serviço integrado (o Atendimento Único) pode pedir que uma organização adote, pelo nome, uma sessão do WaCalls que ele já conectou na mesma instalação: `PUT /api/v1/service/organizations/{id}/whatsapp-adoption`. O motor passa a atender as ligações dessa sessão com o agente escolhido no bloco Ligação pelo WhatsApp, e nunca a desconecta. Suspender ou excluir a organização pelo serviço solta a sessão. `WACALLS_URL` (opcional, padrão `http://wacalls:8080`) aponta o motor para o WaCalls. Crédito: @tarcisom.
+
+## [0.67.0-au.1] - 2026-12-18
+
+### Adicionado
+
+- **API de serviço para o Atendimento Único** O painel ganha as rotas `/api/v1/service/organizations` para o serviço integrado (o Atendimento Único) criar a empresa dele já ligada ao CRM, suspendê-la, reativá-la com o token novo do CRM, pedir a exclusão e emitir o passe de entrada de uma pessoa. Elas não usam sessão: o serviço se autentica pelo segredo `SERVICE_TOKEN`, que o instalador gera em `deploy/app.env` (sem ele, as rotas respondem 503), e a sessão de suporte da instalação é recusada nelas. A empresa fundadora da instalação fica fora do alcance do serviço. Crédito: @tarcisom.
+- **Criar empresa pelo serviço integrado sem duplicar** A criação de empresa pelo serviço integrado (o Atendimento Único) aceita um id externo opcional. Repetir o pedido com o mesmo id, por exemplo depois de uma resposta perdida, devolve a mesma empresa com o token do CRM atualizado, em vez de criar uma segunda; a empresa em exclusão recusa a repetição. Sem o id, nada muda. A atualização acrescenta uma coluna e um índice único à tabela de organizações. Crédito: @tarcisom.
+- **Ciclo de vida da empresa pedido pelo serviço integrado** O núcleo ganha funções para o serviço integrado (o Atendimento Único) criar uma empresa já com o conector do CRM cifrado e a nota da ligação ligada, suspendê-la, reativá-la com um token novo do CRM e pedir a exclusão dela, sem conta-ator e sem a trava da última empresa ativa. Nenhuma tela nem rota muda ainda. Crédito: @tarcisom.
+- **Entrada por passe de uso único para o serviço integrado** O painel ganha a rota `GET /api/v1/auth/sso?ticket=...`: o navegador de quem vem do serviço integrado (o Atendimento Único) troca o passe de uso único pela sessão na empresa dele e cai direto em Ligações. Passe vencido, já usado, desconhecido ou de empresa indisponível volta para a tela de entrada, sem sessão e sem dizer mais nada. A conta aberta assim lembra a empresa para o próximo acesso. Crédito: @tarcisom.
+- **Painel sob um caminho base e embutível pelo mesmo site** A imagem do painel pode ser construída para sair sob um caminho base (`--build-arg PANEL_BASE_PATH=/voz`) e aceitar ser embutida num iframe do mesmo site (`--build-arg PANEL_FRAME_ANCESTORS=self`). Tudo o que o painel monta à mão (chamadas à API, eventos ao vivo, áudios, links de convite e de compartilhamento, retorno do OAuth, o endereço MCP, o áudio do navegador e o cookie da sessão) passa a sair dentro do caminho base. A tela de entrada explica por que o acesso pelo serviço integrado foi recusado (vencido, já usado, inválido ou empresa indisponível). Sem as duas variáveis nada muda: o painel sai na raiz e continua proibindo ser embutido. Crédito: @tarcisom.
+- **Passe de entrada única para o serviço integrado** O núcleo ganha o passe de entrada única do serviço integrado (o Atendimento Único): o serviço pede um passe para uma pessoa numa empresa que ele criou, e o painel o troca uma vez só, em até 60 segundos, pelo acesso dela ali, criando a conta e o vínculo se faltarem. A conta criada assim não entra por senha, e a empresa suspensa, em exclusão ou fundadora da instalação não recebe ninguém por passe. A atualização acrescenta uma tabela ao banco; nenhuma tela nem rota muda ainda. Crédito: @tarcisom.
+
+### Alterado
+
+- **Imagens publicadas pelo fork do Atendimento Único** O fork publica as imagens em ghcr.io/tarcisom. Instalações existentes não mudam; novas instalações puxam as imagens deste endereço. Versões `X.Y.Z-au.N` publicam o painel construído sob `/voz` e embutível pelo mesmo site; as demais seguem na raiz. Crédito: @tarcisom.
+- **Sessão aberta por passe dura 8 horas e fica na empresa do passe** A sessão aberta pela entrada por passe do serviço integrado agora vale 8 horas a partir da entrada, sem renovação, e fica presa à empresa do passe: a troca de empresa é recusada e o seletor mostra só ela. Assim, quem o serviço remove ou rebaixa fica de fora no próximo acesso, em vez de continuar entrando por 30 dias. Sessões de passe abertas antes desta versão com prazo maior deixam de valer, e a pessoa entra de novo pelo serviço; o login por senha não muda. Crédito: @tarcisom.
+
 ## [0.67.0] - 2026-12-17
 
 ### Adicionado

@@ -68,7 +68,12 @@ do número: aparece no topo da nota e no título da release, qualquer que seja a
 pnpm release:check                              # valida os fragmentos e diz que versão sairia
 pnpm exec tsx scripts/release.ts cut            # mantenedores: monta o CHANGELOG.md e apaga os fragmentos
 pnpm exec tsx scripts/release.ts cut --major    # só por decisão do dono
+pnpm exec tsx scripts/release.ts cut --pre au   # fork do Atendimento Único: X.Y.Z-au.N sobre a mesma base
 ```
+
+No fork do Atendimento Único, as versões são pré-versões da versão do projeto que ele incorporou
+(`0.67.0-au.1`, `0.67.0-au.2`…): `--pre au` mantém a base e sobe só o contador. No workflow
+`release`, é o campo `pre`.
 
 A cerca `fences/release-fragments-are-valid.test.ts` reprova fragmento inválido no `pnpm verify`.
 A cerca `fences/released-fragments-do-not-return.test.ts` reprova o fragmento cujo título já está

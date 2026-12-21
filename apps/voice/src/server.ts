@@ -326,8 +326,14 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
         // O `refine` da API garante `agentId` no modo `ai` e `requestedBy` no modo `attendant`.
         const call: OutboundInput =
           input.mode === "attendant" && input.requestedBy
-            ? { organizationId: input.organizationId, toE164: input.toE164, mode: "attendant", requestedBy: input.requestedBy }
-            : { organizationId: input.organizationId, toE164: input.toE164, agentId: input.agentId ?? "", ...(input.requestedBy && { requestedBy: input.requestedBy }) };
+            ? { organizationId: input.organizationId, toE164: input.toE164, mode: "attendant", requestedBy: input.requestedBy, ...(input.contactRef && { contactRef: input.contactRef }) }
+            : {
+                organizationId: input.organizationId,
+                toE164: input.toE164,
+                agentId: input.agentId ?? "",
+                ...(input.requestedBy && { requestedBy: input.requestedBy }),
+                ...(input.requestedBy && input.contactRef && { contactRef: input.contactRef }),
+              };
         // A saída do atendente entra na sala antes do `originate` (o canal pode cair ou atender antes de ele
         // voltar). O passe vale já: o navegador ouve `ringing` até atenderem. Se o `originate` falhar, a
         // sala a esquece e o passe deixa de valer; o AU recebe o erro.

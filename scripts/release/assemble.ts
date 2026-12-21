@@ -11,7 +11,8 @@ const SECTION_TITLES: Record<Section, string> = {
   fixed: "### Corrigido",
 };
 
-const VERSION_HEADING = /^## \[(\d+\.\d+\.\d+)\]/;
+/** `X.Y.Z`, ou `X.Y.Z-id.N` (a pré-versão do fork, como `0.67.0-au.3`: `cut --pre au`). */
+const VERSION_HEADING = /^## \[(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\]/;
 const EMPTY_CHANGELOG = "# Changelog\n\nO que muda em cada versão do DeskVoice, na voz de quem opera a instalação.\nEste arquivo é montado a partir de `.changes/`; não edite à mão.\n";
 
 /** `- **título** texto`, com as linhas seguintes recuadas para continuarem no mesmo item. */

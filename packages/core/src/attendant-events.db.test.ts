@@ -128,6 +128,24 @@ describe("caixa de saída dos eventos para o AU", () => {
     }
   });
 
+  it("saída pedida pelo AU: todo evento da chamada leva de volta o contactRef do pedido", async () => {
+    const org = await createOrganization(app, "ev-contact-ref");
+    const callId = await createCall(app, org, T0);
+    await withOrg(app, org, (q) => openAttendantCall(q, { callId, origin: "attendant_outbound", requestedBy: "u-9", contactRef: "c-77" }, T0));
+    await withOrg(app, org, async (q) => {
+      await queueAttendantEvent(q, { callId, type: "ringing", userId: "u-9" }, T0);
+      await queueAttendantEvent(q, { callId, type: "ended", userId: "u-9", reason: "no_answer" }, T0);
+    });
+    const refs: (string | null)[] = [];
+    for (;;) {
+      const [due] = (await claimDueAttendantEvents(app, T0)).filter((d) => d.body.callId === callId);
+      if (!due) break;
+      refs.push(due.body.contactRef);
+      await settleAttendantEvent(app, due, { delivered: true }, T0);
+    }
+    expect(refs).toEqual(["c-77", "c-77"]);
+  });
+
   it("chamada sem atendente não entra na caixa", async () => {
     const org = await createOrganization(app, "ev-sem");
     const callId = await createCall(app, org, T0);
@@ -154,6 +172,7 @@ describe("caixa de saída dos eventos para o AU", () => {
       userId: null,
       reason: null,
       summary: null,
+      contactRef: null,
     });
     // Reivindicado: não sai de novo enquanto está em voo.
     expect((await claimDueAttendantEvents(app, T0)).filter((due) => due.body.callId === callId)).toEqual([]);

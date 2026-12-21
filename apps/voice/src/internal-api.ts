@@ -71,6 +71,8 @@ const outbound = z
     agentId: z.uuid().optional(),
     mode: z.enum(["ai", "attendant"]).default("ai"),
     requestedBy: userIdSchema.optional(),
+    // A referência do contato no AU: volta nos eventos da chamada (§5.3) e não é lida aqui.
+    contactRef: z.string().min(1).max(200).optional(),
   })
   .refine((body) => (body.mode === "ai" ? body.agentId !== undefined : body.requestedBy !== undefined), { message: "mode ai needs agentId; mode attendant needs requestedBy" });
 export type OutboundRequest = z.output<typeof outbound>;

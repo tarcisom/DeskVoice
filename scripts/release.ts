@@ -1,9 +1,10 @@
 /**
  * Release por fragmentos. Casca de linha de comando; a decisão mora em `scripts/release/`.
  *
- *   pnpm release:check                                valida `.changes/` e diz que versão sairia
- *   pnpm exec tsx scripts/release.ts cut [--major] [--date AAAA-MM-DD]
+ *   pnpm release:check [--pre au]                     valida `.changes/` e diz que versão sairia
+ *   pnpm exec tsx scripts/release.ts cut [--major | --pre au] [--date AAAA-MM-DD]
  *                                                     escreve o CHANGELOG.md e apaga os fragmentos
+ *                                                     (`--pre au`: pré-versão do fork, X.Y.Z-au.N, sobre a mesma base)
  *   pnpm exec tsx scripts/release.ts current          imprime a versão mais nova do CHANGELOG.md
  *   pnpm exec tsx scripts/release.ts notes <X.Y.Z>    imprime a nota dessa versão
  *   pnpm exec tsx scripts/release.ts tag-target <sha> qual commit recebe a tag (job tag-release)
@@ -50,10 +51,10 @@ function localDate(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-function plan(fragments: Fragment[], major: boolean): string {
+function plan(fragments: Fragment[], major: boolean, pre: string | undefined): string {
   const base = latestVersion(readChangelog()) ?? INITIAL_VERSION;
   const bump = computeBump(fragments.map((fragment) => fragment.impact), major);
-  const version = nextVersion(base, bump);
+  const version = nextVersion(base, bump, pre);
   print(`${base} + ${bump} = ${version} (${fragments.length} fragmento(s))`);
   for (const fragment of fragments) print(`  ${fragment.impact.padEnd(16)} ${fragment.section.padEnd(8)} ${fragment.title}`);
   print(`exige ação do operador: ${requiresOperatorAction(fragments) ? "sim" : "não"}`);
@@ -71,6 +72,9 @@ function pullRequestBranches(commit: string): string[] {
 function main(argv: string[]): number {
   const [command, ...args] = argv;
   const major = args.includes("--major");
+  const preAt = args.indexOf("--pre");
+  const pre = preAt === -1 ? undefined : (args[preAt + 1] ?? "");
+  if (major && pre !== undefined) throw new Error("`--major` e `--pre` não andam juntos: a pré-versão não muda a base");
   const dateAt = args.indexOf("--date");
   const date = dateAt === -1 ? localDate() : (args[dateAt + 1] ?? "");
 
@@ -78,13 +82,13 @@ function main(argv: string[]): number {
     case "check": {
       const fragments = readFragments();
       if (fragments.length === 0) print("nenhum fragmento em .changes/: nada a validar e nenhuma versão a cortar");
-      else plan(fragments, major);
+      else plan(fragments, major, pre);
       return 0;
     }
     case "cut": {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("`--date` espera AAAA-MM-DD");
       const fragments = readFragments();
-      const version = plan(fragments, major);
+      const version = plan(fragments, major, pre);
       fs.writeFileSync(CHANGELOG, applyToChangelog(readChangelog(), assembleSection(fragments, version, date)));
       for (const fragment of fragments) fs.rmSync(path.join(FRAGMENTS_DIR, fragment.file));
       print(`CHANGELOG.md atualizado; ${fragments.length} fragmento(s) consumido(s). A tag v${version} nasce no merge do PR de release.`);
@@ -115,7 +119,7 @@ function main(argv: string[]): number {
       return 0;
     }
     default:
-      process.stderr.write("uso: tsx scripts/release.ts check | cut [--major] [--date AAAA-MM-DD] | current | notes <X.Y.Z> | tag-target <sha>\n");
+      process.stderr.write("uso: tsx scripts/release.ts check [--pre <id>] | cut [--major | --pre <id>] [--date AAAA-MM-DD] | current | notes <X.Y.Z> | tag-target <sha>\n");
       return 2;
   }
 }

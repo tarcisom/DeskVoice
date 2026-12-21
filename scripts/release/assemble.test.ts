@@ -81,4 +81,12 @@ describe("latestVersion e extractSection", () => {
     expect(extractSection(changelog, "0.1.0")).toBe("- **Antiga** X.");
     expect(extractSection(changelog, "9.9.9")).toBeNull();
   });
+
+  it("entende a versão do fork com sufixo (X.Y.Z-au.N)", () => {
+    const fork = "# Changelog\n\n## [0.67.0-au.2] - 2026-12-20\n\n- **Dois** D.\n\n## [0.67.0-au.1] - 2026-12-18\n\n- **Um** U.\n\n## [0.67.0] - 2026-12-17\n\n- **Base** B.\n";
+    expect(latestVersion(fork)).toBe("0.67.0-au.2");
+    expect(extractSection(fork, "0.67.0-au.2")).toBe("- **Dois** D.");
+    expect(extractSection(fork, "0.67.0-au.1")).toBe("- **Um** U.");
+    expect(extractSection(fork, "0.67.0")).toBe("- **Base** B.");
+  });
 });
