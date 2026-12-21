@@ -37,6 +37,24 @@ describe("nextVersion", () => {
   it("recusa versão que não é X.Y.Z", () => {
     expect(() => nextVersion("1.4", "patch")).toThrow(/X\.Y\.Z/);
   });
+
+  it.each([
+    ["0.67.0", "minor", "0.67.0-au.1"],
+    ["0.67.0-au.1", "patch", "0.67.0-au.2"],
+    ["0.67.0-au.9", "minor", "0.67.0-au.10"],
+    ["0.67.0-rc.3", "patch", "0.67.0-au.1"],
+  ] as const)("pré-versão do fork: %s + %s com --pre au = %s (a base não muda)", (current, bump, expected) => {
+    expect(nextVersion(current, bump, "au")).toBe(expected);
+  });
+
+  it("sem --pre, a versão com sufixo sobe a base", () => {
+    expect(nextVersion("0.67.0-au.3", "patch")).toBe("0.67.1");
+    expect(nextVersion("0.67.0-au.3", "minor")).toBe("0.68.0");
+  });
+
+  it("recusa sufixo de pré-versão fora de [a-z][a-z0-9]*", () => {
+    expect(() => nextVersion("0.67.0", "patch", "AU.1")).toThrow(/pré-versão/);
+  });
 });
 
 describe("requiresOperatorAction", () => {
