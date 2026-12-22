@@ -2,6 +2,7 @@ import { openAttendantCall, recordEvent, toE164, withOrg, type Clock, type Db } 
 import { dialString, type AriClient } from "./ari";
 import type { AsteriskCalls } from "./asterisk-transport";
 import { messageOf, type Logger } from "./log";
+import { LINE_DIALING_COLUMNS, lineDialing, type LineDialingRow } from "./dial-number";
 import { checkOutboundAllowed } from "./outbound-policy";
 
 export interface OutboundDeps {
@@ -51,7 +52,7 @@ export async function startOutboundCall(deps: OutboundDeps, input: OutboundInput
   const to = toE164(input.toE164);
   if (!to) return { code: "invalid_number", message: "The destination is not a valid phone number." };
 
-  type Line = { id: string; caller_id_e164: string | null; outbound_host: string | null };
+  type Line = { id: string; caller_id_e164: string | null; outbound_host: string | null } & LineDialingRow;
   const prepared = await withOrg(db, input.organizationId, async (q): Promise<{ callId: string; trunk: Line } | { code: string; message: string }> => {
     if (agentId !== null) {
       const agent = await q.one<{ enabled: boolean }>("select enabled from agents where id = $1", [agentId]);
@@ -62,13 +63,13 @@ export async function startOutboundCall(deps: OutboundDeps, input: OutboundInput
     // atendente, a do número que toca para os atendentes; sem esse número, também a única.
     const trunks = attendant
       ? await q.many<Line>(
-          `select t.id, t.caller_id_e164, t.outbound_host from trunks t
+          `select t.id, t.caller_id_e164, t.outbound_host, ${LINE_DIALING_COLUMNS} from trunks t
             where exists (select 1 from phone_numbers p where p.trunk_id = t.id and p.mode = 'attendants')
                or not exists (select 1 from phone_numbers p where p.mode = 'attendants')
             order by t.id limit 2`,
         )
       : await q.many<Line>(
-          `select t.id, t.caller_id_e164, t.outbound_host from trunks t
+          `select t.id, t.caller_id_e164, t.outbound_host, ${LINE_DIALING_COLUMNS} from trunks t
             where exists (select 1 from phone_numbers p where p.trunk_id = t.id and p.agent_id = $1)
                or not exists (select 1 from phone_numbers p where p.agent_id = $1)
             order by t.id limit 2`,
@@ -122,8 +123,9 @@ export async function startOutboundCall(deps: OutboundDeps, input: OutboundInput
   hooks.beforeDial?.(callId);
   try {
     await ari.originate({
-      // A linha com endereço de saída (a da Twilio) disca o E.164 com `+` (#675).
-      endpoint: dialString(to, trunk.id, { keepPlus: Boolean(trunk.outbound_host?.trim()) }),
+      // A linha com endereço de saída (a da Twilio) disca o E.164 com `+` (#675); a que passa por uma central
+      // (PABX) leva o código e o formato que ela pede.
+      endpoint: dialString(to, trunk.id, { keepPlus: Boolean(trunk.outbound_host?.trim()), ...lineDialing(trunk) }),
       context: "deskvoice-audio",
       extension: "s",
       channelId: callId,

@@ -31,6 +31,12 @@ export interface TrunkConfig {
   authMode: "register" | "ip";
   /** IP público da instalação, para o `from_domain`. */
   publicIp: string | null;
+  /**
+   * IP do servidor na rede local (`LAN_IP` do instalador). Só vale para a linha cujo PABX mora na
+   * mesma rede (`isLanTrunk`): ela sai pelo `transport-lan`, que anuncia este IP no lugar do IP
+   * do contêiner. `null` quando a instalação não o conhece.
+   */
+  lanIp: string | null;
   /** De quem é a linha: endereço repetido só é tolerado dentro da mesma organização. */
   organizationId: string;
   /**
@@ -96,6 +102,26 @@ export function trunkProblem(trunk: TrunkConfig): string | null {
 // No arquivo do Asterisk `;` começa comentário; `\;` é o ponto e vírgula literal.
 const value = (text: string): string => text.replaceAll(";", "\\;");
 
+// Faixas privadas do IPv4 (RFC 1918): o PABX do escritório, na mesma rede do servidor.
+const PRIVATE_V4 = [/^10\./, /^172\.(?:1[6-9]|2\d|3[01])\./, /^192\.168\./];
+
+/** Um endereço IPv4 privado escrito por extenso (com ou sem porta). Nome e bloco não contam. */
+function isPrivateV4Host(text: string): boolean {
+  const host = parseTrunkHost(text);
+  if (!host || host.kind !== "address" || host.uri === null || host.start !== host.end || !IPV4.test(host.match)) return false;
+  return PRIVATE_V4.some((range) => range.test(host.match));
+}
+
+/**
+ * A linha cujo provedor é um PABX na rede local do servidor (o `host` e, se houver, o destino de
+ * saída são IPv4 privados). O `transport-udp` não serve para ela: o destino cai no `local_net`, e o
+ * Asterisk anuncia o IP do contêiner (172.x da rede do Docker), que o PABX não alcança. O registro
+ * aparece como feito e nenhuma ligação chega.
+ */
+export function isLanTrunk(trunk: Pick<TrunkConfig, "host" | "outboundHost">): boolean {
+  return isPrivateV4Host(trunk.host) && (trunk.outboundHost == null || isPrivateV4Host(trunk.outboundHost));
+}
+
 /**
  * Seções PJSIP de um tronco. Portadas do `pjsip.conf.example` do DeskcommCRM (MIT, mesmo autor;
  * ver CREDITS.md), com as lições de lá: `from_domain` com o IP público (sem ele o cabeçalho From
@@ -105,11 +131,15 @@ const value = (text: string): string => text.replaceAll(";", "\\;");
 function renderTrunk(trunk: TrunkConfig, inbound: Inbound, identify: boolean, permit: readonly string[]): string {
   const name = trunkEndpointName(trunk.id);
   const withAuth = trunk.username !== null && trunk.password !== null;
-  const publicIp = trunk.publicIp !== null && IPV4.test(trunk.publicIp) ? trunk.publicIp : null;
+  const lanIp = trunk.lanIp != null && IPV4.test(trunk.lanIp) && isLanTrunk(trunk) ? trunk.lanIp : null;
+  // Na linha da rede local, o domínio do From é o IP do servidor na rede, não o público.
+  const publicIp = lanIp ?? (trunk.publicIp !== null && IPV4.test(trunk.publicIp) ? trunk.publicIp : null);
+  // `transport-lan` (pjsip.conf.base) anuncia o IP do servidor na rede local, sem `local_net`.
+  const transport = lanIp ? "transport=transport-lan" : "transport=transport-udp";
   const lines = [
     `[${name}]`,
     "type=endpoint",
-    "transport=transport-udp",
+    transport,
     "context=from-trunk",
     // Quem chega é reconhecido pelo `line` do registro ou pelo `identify` do endereço. O padrão do
     // Asterisk (`username,ip`) também reconheceria pelo usuário do From, que não é segredo.
@@ -125,6 +155,10 @@ function renderTrunk(trunk: TrunkConfig, inbound: Inbound, identify: boolean, pe
     "rtp_symmetric=yes",
     "force_rport=yes",
     "rewrite_contact=yes",
+    // O PABX da rede local (Intelbras CIP 850) só começa a mandar áudio depois que recebe RTP
+    // nosso (aprende o destino pelo que chega, como atrás de NAT): o teste de eco ficou mudo nos
+    // dois sentidos até tocarmos um tom primeiro. O keepalive manda RTP desde o início.
+    ...(lanIp ? ["rtp_keepalive=1"] : []),
     // O filtro de entrada da linha (R14): recusa tudo e libera só os endereços DESTA linha. Por
     // endpoint, nunca numa lista global (`type=acl`): com a lista global, o endereço da operadora
     // de uma organização entraria na linha de outra. Vale para toda linha (contrato 11): o `deny`
@@ -157,7 +191,7 @@ function renderTrunk(trunk: TrunkConfig, inbound: Inbound, identify: boolean, pe
       "",
       `[${name}-registration]`,
       "type=registration",
-      "transport=transport-udp",
+      transport,
       `outbound_auth=${name}-auth`,
       `server_uri=sip:${inbound.host.uri}`,
       `client_uri=sip:${value(trunk.username ?? "")}@${inbound.host.uri}`,
@@ -524,6 +558,8 @@ export interface TrunksDeps {
   file: string;
   /** IP público da instalação (ambiente); a configuração `network.public_ip` da organização vem antes. */
   publicIp: string | null;
+  /** IP do servidor na rede local (ambiente `LAN_IP`), para a linha de um PABX na mesma rede. */
+  lanIp?: string | null;
   /** Usuário do Asterisk dentro do contêiner dele: o dono do arquivo de troncos. */
   owner?: FileOwner;
   schedule?: Schedule;
@@ -606,6 +642,7 @@ async function planTrunks(deps: TrunksDeps): Promise<TrunksPlan> {
         matchExtra: (row.match_extra ?? []).map((extra) => extra.trim()).filter((extra) => extra !== ""),
         outboundHost: row.outbound_host?.trim() || null,
         publicIp: typeof row.public_ip === "string" ? row.public_ip : deps.publicIp,
+        lanIp: deps.lanIp ?? null,
       });
     } catch (error) {
       unreadable.push({ id: row.id, reason: `the saved password cannot be read (${messageOf(error)})` });

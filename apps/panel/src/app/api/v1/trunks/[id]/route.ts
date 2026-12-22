@@ -20,9 +20,12 @@ export const PATCH = handle(
       callerId: string | null;
       matchExtra: string[];
       outboundHost: string | null;
+      dialPrefix: string | null;
+      numberFormat: "international" | "national" | "local";
     }>(
       `select name, host, username, secret_enc as "secretEnc", auth_mode as "authMode", caller_id_e164 as "callerId",
-              match_extra as "matchExtra", outbound_host as "outboundHost" from trunks where id = $1`,
+              match_extra as "matchExtra", outbound_host as "outboundHost",
+              dial_prefix as "dialPrefix", number_format as "numberFormat" from trunks where id = $1`,
       [params.id],
     );
     if (!current) throw notFound();
@@ -76,7 +79,8 @@ export const PATCH = handle(
     // (`inbound_refused`) zeram junto: eram a entrega do destino antigo. O aviso do conjunto
     // (`inbound_warning`) também: era sobre o nome antigo.
     return q.one(
-      `update trunks set name = $2, host = $3, username = $4, secret_enc = $5, auth_mode = $6, caller_id_e164 = $7, match_extra = $8, outbound_host = $9, status = 'unverified',
+      `update trunks set name = $2, host = $3, username = $4, secret_enc = $5, auth_mode = $6, caller_id_e164 = $7, match_extra = $8, outbound_host = $9,
+              dial_prefix = $10, number_format = $11, status = 'unverified',
               inbound_from_name = case when host is distinct from $3 or auth_mode is distinct from $6 then '{}' else inbound_from_name end,
               inbound_from_name_seen = case when host is distinct from $3 or auth_mode is distinct from $6 then '{}'::jsonb else inbound_from_name_seen end,
               inbound_seen = case when host is distinct from $3 or auth_mode is distinct from $6 then '{}'::jsonb else inbound_seen end,
@@ -85,7 +89,7 @@ export const PATCH = handle(
               inbound_resolved_at = case when host is distinct from $3 or auth_mode is distinct from $6 then null else inbound_resolved_at end,
               inbound_warning = case when host is distinct from $3 or auth_mode is distinct from $6 then null else inbound_warning end
         where id = $1 returning ${TRUNK_COLUMNS}`,
-      [params.id, next.name, next.host, next.username, next.secretEnc, next.authMode, next.callerId, next.matchExtra ?? [], next.outboundHost ?? null],
+      [params.id, next.name, next.host, next.username, next.secretEnc, next.authMode, next.callerId, next.matchExtra ?? [], next.outboundHost ?? null, next.dialPrefix ?? null, next.numberFormat ?? "international"],
     );
   },
 );

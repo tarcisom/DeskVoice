@@ -12,6 +12,7 @@ import {
   extraAddressReason,
   extraNameReason,
   extraTooWideReason,
+  isLanTrunk,
   NAME_IN_IP_MODE_REASON,
   OUTBOUND_BLOCK_REASON,
   OUTBOUND_ONLY_IN_IP_MODE_REASON,
@@ -31,8 +32,8 @@ const B = "0b000000-0000-4000-8000-000000000002";
 const C = "0c000000-0000-4000-8000-000000000003";
 const ORG1 = "10000000-0000-4000-8000-00000000000a";
 const ORG2 = "20000000-0000-4000-8000-00000000000b";
-const register: TrunkConfig = { id: A, host: "sip.operadora.example:5060", username: "conta100", password: "s3nha;com#simbolos[]", authMode: "register", publicIp: "203.0.113.10", organizationId: ORG1 };
-const byIp: TrunkConfig = { id: B, host: "198.51.100.20", username: null, password: null, authMode: "ip", publicIp: null, organizationId: ORG1 };
+const register: TrunkConfig = { id: A, host: "sip.operadora.example:5060", username: "conta100", password: "s3nha;com#simbolos[]", authMode: "register", publicIp: "203.0.113.10", lanIp: null, organizationId: ORG1 };
+const byIp: TrunkConfig = { id: B, host: "198.51.100.20", username: null, password: null, authMode: "ip", publicIp: null, lanIp: null, organizationId: ORG1 };
 
 /** Nomes das seções do arquivo, como o Asterisk as leria: toda linha que começa com `[`. */
 const sections = (conf: string): string[] => conf.split("\n").filter((line) => line.trimStart().startsWith("["));
@@ -883,5 +884,62 @@ describe("plannedLinesChanged (R8, fatia 9b)", () => {
   it("with nothing applied yet by this process, the clock applies", () => {
     expect(plannedLinesChanged(undefined, plan())).toBe(true);
     expect(plannedLinesChanged(undefined, plan("a"))).toBe(true);
+  });
+});
+
+describe("linha de um PABX na rede local (transport-lan)", () => {
+  const LAN_IP = "192.168.67.150";
+  // Um PABX como o Intelbras CIP 850 no escritório, na mesma rede do servidor.
+  const pabx: TrunkConfig = { ...register, host: "192.168.67.230", lanIp: LAN_IP };
+  const pabxByIp: TrunkConfig = { ...byIp, host: "10.0.0.20:5060", lanIp: LAN_IP };
+  const linesOf = (trunk: TrunkConfig): string[] => blocksOf(renderTrunksConf([trunk]).conf, trunk.id).split("\n");
+  const endpointOf = (trunk: TrunkConfig): string => blocksOf(renderTrunksConf([trunk]).conf, trunk.id).split("\n\n")[0] ?? "";
+
+  it("host IPv4 privado: endpoint e registro pelo transport-lan, from_domain com o IP da rede local e rtp_keepalive", () => {
+    const { conf, skipped } = renderTrunksConf([pabx]);
+    expect(skipped).toEqual([]);
+    const endpoint = endpointOf(pabx);
+    expect(endpoint).toContain("transport=transport-lan");
+    expect(endpoint).toContain(`from_domain=${LAN_IP}`);
+    expect(endpoint).toContain("rtp_keepalive=1");
+    expect(endpoint).not.toContain("203.0.113.10");
+    expect(blocksOf(conf, A)).toContain(`[trunk-${A}-registration]\ntype=registration\ntransport=transport-lan\n`);
+    expect(conf).not.toContain("transport=transport-udp");
+  });
+
+  it("vale para as três faixas privadas, com porta e no modo ip", () => {
+    for (const host of ["10.1.2.3", "172.16.0.5", "172.31.255.1:5080", "192.168.0.1"]) {
+      expect(isLanTrunk({ host, outboundHost: null }), host).toBe(true);
+    }
+    expect(linesOf(pabxByIp)).toContain("transport=transport-lan");
+    expect(linesOf(pabxByIp)).toContain(`from_domain=${LAN_IP}`);
+    expect(linesOf(pabxByIp)).toContain("rtp_keepalive=1");
+  });
+
+  it("IP público, nome, bloco ou saída por fora da rede: não é linha da rede local", () => {
+    for (const host of ["203.0.113.5", "172.32.0.1", "172.15.0.1", "11.0.0.1", "pabx.local", "sip.operadora.example", "192.168.0.0/24", "fd00::1"]) {
+      expect(isLanTrunk({ host, outboundHost: null }), host).toBe(false);
+    }
+    expect(isLanTrunk({ host: "192.168.67.230", outboundHost: "sip.operadora.example" })).toBe(false);
+    expect(isLanTrunk({ host: "192.168.67.230", outboundHost: "192.168.67.231" })).toBe(true);
+  });
+
+  it("host público ou nome: sai exatamente como antes, com o lanIp conhecido", () => {
+    for (const trunk of [register, byIp, { ...byIp, host: "203.0.113.5" }]) {
+      expect(renderTrunksConf([{ ...trunk, lanIp: LAN_IP }])).toEqual(renderTrunksConf([trunk]));
+    }
+    expect(endpointOf({ ...register, lanIp: LAN_IP })).toContain("transport=transport-udp");
+    expect(endpointOf({ ...register, lanIp: LAN_IP })).not.toContain("rtp_keepalive");
+  });
+
+  it("sem lanIp (ou inválido), a linha da rede local sai como antes, pelo transport-udp e com o IP público", () => {
+    for (const lanIp of [null, "", "192.168.67.150\n[x]", "pabx"]) {
+      const trunk: TrunkConfig = { ...pabx, lanIp };
+      const plain: TrunkConfig = { ...pabx, lanIp: null };
+      expect(renderTrunksConf([trunk])).toEqual(renderTrunksConf([plain]));
+      expect(endpointOf(trunk)).toContain("transport=transport-udp");
+      expect(endpointOf(trunk)).toContain("from_domain=203.0.113.10");
+      expect(endpointOf(trunk)).not.toContain("rtp_keepalive");
+    }
   });
 });

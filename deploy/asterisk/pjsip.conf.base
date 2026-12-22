@@ -19,6 +19,20 @@ local_net=172.16.0.0/12
 local_net=10.0.0.0/8
 local_net=192.168.0.0/16
 
+; Linha de um PABX na rede local do servidor (o tronco com IP privado, como um Intelbras CIP 850
+; no escritório). Pelo transport-udp o destino cai no local_net, e o Asterisk anuncia no Contact e
+; no SDP o IP do contêiner (rede do Docker), que o PABX não alcança: o registro aparece como feito,
+; nenhuma ligação chega e o áudio não passa. Um transporte só não serve aos dois, porque a linha da
+; internet precisa do IP público. Aqui o anúncio é sempre o IP do servidor na rede local, e não há
+; local_net: nenhum par SIP mora dentro da rede do Docker. O worker de voz põe nele só a linha cujo
+; endereço é IPv4 privado.
+[transport-lan]
+type=transport
+protocol=udp
+bind=0.0.0.0:5062
+external_media_address=${LAN_IP}
+external_signaling_address=${LAN_IP}
+
 ; `#tryinclude`, e não `#include`: na primeira subida o worker ainda não escreveu o
 ; arquivo de troncos, e um `#include` de arquivo ausente derruba a carga do pjsip inteiro.
 #tryinclude generated/pjsip_trunks.conf

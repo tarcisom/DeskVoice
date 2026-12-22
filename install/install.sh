@@ -21,6 +21,8 @@
 #   DESKVOICE_OWNER_EMAIL      seu e-mail (é o login)
 #   DESKVOICE_OWNER_PASSWORD   sua senha do painel (10 caracteres ou mais)
 #   DESKVOICE_PUBLIC_IP        opcional: IP público, se a descoberta automática falhar
+#   DESKVOICE_LAN_IP           opcional: IP desta máquina na rede local, se a descoberta automática falhar.
+#                              É o que o PABX do escritório, na mesma rede, enxerga (porta 5062/udp)
 #   DESKVOICE_PANEL_LOCAL_ONLY=yes   opcional, sem domínio: o painel só abre de dentro da VPS (túnel SSH). Já é
 #                              o padrão de instalação nova; serve para FECHAR uma instalação publicada por HTTP
 #   DESKVOICE_PANEL_PUBLIC_HTTP=yes  opcional, sem domínio: publica o painel na internet por HTTP, SEM HTTPS
@@ -35,7 +37,8 @@
 #                              na forma do ufw (exemplo: "5060/udp" ou "5060/udp 10000:10200/udp"). A regra
 #                              vai para a cadeia DOCKER-USER e é reposta no boot e ao reiniciar o Docker
 #                              (ver docs/fundacao/ufw-e-docker.md). Fechar 5060/udp deixa a telefonia muda:
-#                              só feche a porta de onde as ligações NÃO vêm
+#                              só feche a porta de onde as ligações NÃO vêm. A 5062/udp (PABX da rede
+#                              local) só precisa ser alcançável de dentro da rede
 #   DESKVOICE_PROXY_NETWORK    opcional: a rede Docker do proxy de outro sistema desta VPS (exemplo:
 #                              deskcommcrm_caddy-sites). O Caddy do DeskVoice entra nela com o nome deskvoice,
 #                              e a ligação sobrevive às atualizações. Vazio mantém a gravada; off tira
@@ -284,6 +287,11 @@ else
     ask public_ip DESKVOICE_PUBLIC_IP "Digite o IP público desta VPS (está no painel do provedor)" valid_ipv4
   fi
 fi
+# O IP da rede local é gravado depois (ensure_lan_ip); o informado à mão é conferido já, antes de
+# qualquer gravação.
+if [ -n "${DESKVOICE_LAN_IP:-}" ]; then
+  reason="$(valid_ipv4 "$DESKVOICE_LAN_IP")" || die "O IP informado em DESKVOICE_LAN_IP não vale: $reason." "Corrija e rode de novo."
+fi
 if is_private_ipv4 "$public_ip"; then
   warn "O IP $public_ip é de rede interna: a operadora não alcança esse endereço. Confira o IP público no painel do provedor."
 fi
@@ -308,11 +316,14 @@ else
   if printf '%s\n' "$udp_busy" | grep -qx 5060; then
     blocker "A porta 5060/udp já está em uso por outro programa nesta máquina (provavelmente outro Asterisk ou PABX)." "descubra quem é com: $SUDO ss -lunp | grep :5060  — pare esse programa e rode o instalador de novo"
   fi
+  if printf '%s\n' "$udp_busy" | grep -qx 5062; then
+    blocker "A porta 5062/udp, a do PABX da rede local, já está em uso por outro programa nesta máquina." "descubra quem é com: $SUDO ss -lunp | grep :5062  — pare esse programa e rode o instalador de novo"
+  fi
   rtp_busy="$(printf '%s\n' "$udp_busy" | busy_in_range "$rtp_start" "$rtp_end" | tr '\n' ' ')"
   if [ -n "$rtp_busy" ]; then
     blocker "Há portas da faixa de áudio em uso por outro programa: $rtp_busy" "pare esse programa, ou escolha outra faixa: DESKVOICE_RTP_START=20000 DESKVOICE_RTP_END=20200 bash install/install.sh"
   fi
-  ok "Portas 5060/udp e ${rtp_start}-${rtp_end}/udp livres nesta máquina"
+  ok "Portas 5060/udp, 5062/udp e ${rtp_start}-${rtp_end}/udp livres nesta máquina"
 fi
 
 # 80 e 443: se já são de outro proxy, não brigamos por elas. O nosso Caddy sobe do mesmo jeito,
@@ -512,6 +523,7 @@ fi
 missing_network="$(missing_proxy_network)"
 [ -z "$missing_network" ] || die "A rede $missing_network, em que o Caddy do DeskVoice entra para o proxy do outro sistema publicar o painel, não existe nesta máquina, e sem ela nenhum serviço sobe. Nada foi alterado." "Confira o nome com docker network ls (passo 2 do guia docs/guides/na-mesma-vps-do-crm.md) e rode de novo com DESKVOICE_PROXY_NETWORK=<rede>. Para deixar de usar a rede: DESKVOICE_PROXY_NETWORK=off bash install/install.sh"
 write_env_files "$public_url" "$public_ip" "$panel_domain" "$rtp_start" "$rtp_end"
+ensure_lan_ip
 # Entrada única: só o Caddy publica porta. Reescreve por inteiro o arquivo de publicação (o de
 # uma versão antiga publicava painel e voz em duas portas), define quantos proxies o painel
 # conta até o endereço do visitante e tira VOICE_WEB_PUBLIC_PORT de quem já tinha instalado.

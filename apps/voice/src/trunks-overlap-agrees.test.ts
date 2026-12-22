@@ -32,7 +32,7 @@ afterAll(async () => {
   // `trunkProblem`. As duas respostas precisam ser a mesma, linha por linha (o id fica de fora: a
   // linha nova do painel ainda não tem um).
   const UUID = "00000000-0000-4000-8000-000000000001";
-  const base: TrunkConfig = { id: UUID, organizationId: "org", host: "203.0.113.5", username: "conta100", password: "segredo", authMode: "register", matchExtra: [], outboundHost: null, publicIp: "198.51.100.1" } as TrunkConfig;
+  const base: TrunkConfig = { id: UUID, organizationId: "org", host: "203.0.113.5", username: "conta100", password: "segredo", authMode: "register", matchExtra: [], outboundHost: null, publicIp: "198.51.100.1", lanIp: null } as TrunkConfig;
   const edges: TrunkConfig[] = [
     base,
     { ...base, password: null },

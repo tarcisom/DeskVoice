@@ -19,6 +19,9 @@ export const ENV_ALLOWLIST: Record<string, "generated" | "default"> = {
   INTERNAL_TOKEN: "generated",
   // IP público da VPS, descoberto pelo instalador; vai no `from_domain` dos troncos gerados.
   PUBLIC_IP: "generated",
+  // IP do servidor na rede local, descoberto pelo instalador; vai no `transport-lan` e no
+  // `from_domain` da linha de um PABX na mesma rede.
+  LAN_IP: "generated",
   // Senhas dos papéis `deskvoice_app` e `deskvoice_system`; só o comando de migrations as recebe.
   // Segredo do agente de atualização (`install/agent.sh`): só com ele a rota do agente responde.
   // Fica em `deploy/.env` e o Compose o entrega só ao painel; voz e rotinas não o recebem.

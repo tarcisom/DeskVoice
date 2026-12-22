@@ -242,9 +242,32 @@ write_env_files() {
   env_set "$APP_ENV_FILE" PUBLIC_IP "$2"
 }
 
+# O IP desta máquina na rede local (LAN_IP), que o `transport-lan` do pjsip anuncia para o PABX do
+# escritório na mesma rede: sem ele, o Asterisk anuncia o IP do contêiner (rede do Docker), que o
+# PABX não alcança. Vem de DESKVOICE_LAN_IP, ou da placa de rede da rota padrão. Com --keep (o
+# atualizador), o valor que já está gravado fica. Sem descobrir, vale o IP público: o modelo sai
+# sempre válido, e a linha da rede local é a única que fica sem o endereço certo.
+#   ensure_lan_ip [--keep]   (depois de PUBLIC_IP gravado)
+ensure_lan_ip() {
+  local lan reason
+  lan="${DESKVOICE_LAN_IP:-}"
+  if [ -n "$lan" ]; then
+    reason="$(valid_ipv4 "$lan")" || die "O IP informado em DESKVOICE_LAN_IP não vale: $reason." "Corrija e rode de novo."
+  elif [ "${1:-}" = --keep ] && [ -n "$(env_get "$APP_ENV_FILE" LAN_IP)" ]; then
+    return 0
+  else
+    lan="$(interface_ip)"
+    if [ -z "$lan" ] || ! valid_ipv4 "$lan" >/dev/null; then
+      lan="$(env_get "$APP_ENV_FILE" PUBLIC_IP)"
+      warn "Não consegui ler o IP desta máquina na rede local; uso o IP público ($lan) no lugar. Só a linha de um PABX na mesma rede depende dele: se houver uma, rode de novo com DESKVOICE_LAN_IP=<o IP desta máquina na rede>."
+    fi
+  fi
+  env_set "$APP_ENV_FILE" LAN_IP "$lan"
+}
+
 # ── Modelos do Asterisk ──────────────────────────────────────────────────────
 # Troca só as variáveis do instalador. `${EXTEN}` e outras do próprio Asterisk ficam intactas.
-TEMPLATE_VARS="ARI_PASSWORD PUBLIC_IP RTP_START RTP_END"
+TEMPLATE_VARS="ARI_PASSWORD PUBLIC_IP LAN_IP RTP_START RTP_END"
 render_template() {  # render_template <modelo> <destino>; os valores vêm do ambiente
   local src="$1" dst="$2" name tmp
   [ -f "$src" ] || die "Não achei o modelo $src." "Confira se o repositório foi baixado inteiro (git status) e rode de novo."
@@ -278,8 +301,11 @@ render_template() {  # render_template <modelo> <destino>; os valores vêm do am
 }
 render_asterisk_config() {  # render_asterisk_config [--rollback]
   ARI_PASSWORD="$(env_get "$APP_ENV_FILE" ARI_PASSWORD)" PUBLIC_IP="$(env_get "$APP_ENV_FILE" PUBLIC_IP)" \
+  LAN_IP="$(env_get "$APP_ENV_FILE" LAN_IP)" \
   RTP_START="$(env_get "$ENV_FILE" RTP_START)" RTP_END="$(env_get "$ENV_FILE" RTP_END)"
-  export ARI_PASSWORD PUBLIC_IP RTP_START RTP_END
+  # Instalação que ainda não gravou o LAN_IP (ensure_lan_ip): o IP público no lugar, como lá.
+  LAN_IP="${LAN_IP:-$PUBLIC_IP}"
+  export ARI_PASSWORD PUBLIC_IP LAN_IP RTP_START RTP_END
   # ari.conf guarda a senha de controle das chamadas. O contêiner monta cada arquivo
   # direto (a permissão da pasta não o afeta), então fechar a pasta protege a senha de
   # outros usuários da VPS sem depender do número de usuário que o Asterisk usa.

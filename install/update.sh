@@ -279,6 +279,9 @@ if whatsapp_calls_enabled && ! pull_output="$(dc pull -q wacalls 2>&1)"; then
     || die "Não consegui baixar a imagem do serviço de ligação pelo WhatsApp (WaCalls), e também não consegui voltar o código para $previous_commit." "Os serviços seguem rodando na versão anterior e o banco não foi tocado. Rode: git -C $REPO_DIR checkout $previous_commit  — e depois bash install/diagnose.sh para pedir ajuda."
   die "Não consegui baixar a imagem do serviço de ligação pelo WhatsApp (WaCalls), que esta instalação usa (resposta do Docker acima). Nada foi alterado: a instalação segue na versão $current, e o banco não foi tocado." "Causas prováveis: a internet da VPS ou o ghcr.io fora do ar. Depois rode bash install/update.sh de novo."
 fi
+# Instalação de antes do `transport-lan` ganha aqui o IP da rede local, descoberto uma vez; o que já
+# está gravado fica. Antes de gerar o pjsip.conf, que o usa.
+ensure_lan_ip --keep
 render_asterisk_config
 # Instalação de antes da entrada única: o Caddy passa a ser a única porta publicada, na mesma
 # porta que o painel já usava. Em instalação já no formato atual, não muda nada.
