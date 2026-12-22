@@ -225,6 +225,8 @@ function TrunkForm({ trunk, t, cancel, numbersCount, onSaved }: { trunk: Trunk |
     callerId: formatPhone(trunk?.callerId),
     matchExtra: (trunk?.matchExtra ?? []).join("\n"),
     outboundHost: trunk?.outboundHost ?? "",
+    dialPrefix: trunk?.dialPrefix ?? "",
+    numberFormat: trunk?.numberFormat ?? "international",
   });
   const [applied, setApplied] = useState(true);
   // A API recusou com `trunk_overlap_unconfirmed`: nada foi gravado, e a tela pergunta antes.
@@ -249,7 +251,7 @@ function TrunkForm({ trunk, t, cancel, numbersCount, onSaved }: { trunk: Trunk |
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
-    const { password, matchExtra, outboundHost, ...rest } = draft;
+    const { password, matchExtra, outboundHost, dialPrefix, ...rest } = draft;
     // Uma linha por campo; o que ficou em branco não vira endereço. A lista vale nos dois modos;
     // fora do modo por IP o destino de saída não existe: a API recusa, e a tela não manda lixo.
     const addresses = matchExtra
@@ -260,6 +262,7 @@ function TrunkForm({ trunk, t, cancel, numbersCount, onSaved }: { trunk: Trunk |
       ...rest,
       matchExtra: addresses,
       outboundHost: rest.authMode === "ip" && outboundHost.trim() !== "" ? outboundHost.trim() : null,
+      dialPrefix: dialPrefix.trim() === "" ? null : dialPrefix.trim(),
       ...(password && { password }),
     });
   };
@@ -344,6 +347,17 @@ function TrunkForm({ trunk, t, cancel, numbersCount, onSaved }: { trunk: Trunk |
               </Field>
             </>
           )}
+          {/* A linha que passa por uma central telefônica (PABX): o código de rota e o formato do número. */}
+          <Field label={t.dialPrefix} hint={t.dialPrefixHint}>
+            <TextInput mono inputMode="tel" value={draft.dialPrefix} onChange={(event) => set("dialPrefix", event.target.value)} maxLength={6} pattern="[0-9*#]{1,6}" />
+          </Field>
+          <Field label={t.numberFormat}>
+            <Select value={draft.numberFormat} onChange={(event) => set("numberFormat", event.target.value)}>
+              <option value="international">{t.numberFormats.international}</option>
+              <option value="national">{t.numberFormats.national}</option>
+              <option value="local">{t.numberFormats.local}</option>
+            </Select>
+          </Field>
         </fieldset>
 
         {trunk ? <AllowedAddresses trunk={trunk} t={t} /> : null}

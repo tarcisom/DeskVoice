@@ -834,6 +834,24 @@ describe("removing and correcting lines and numbers", () => {
     expect([invalid.status, invalid.code]).toEqual([400, "validation_error"]);
   });
 
+  it("stores the PBX route code and the dialed number format, defaults to international, and refuses anything else", async () => {
+    const created = await call(createTrunk, { method: "POST", cookie: owner, body: { name: "CIP 850", host: "203.0.113.85", authMode: "ip" } });
+    expect(created.status).toBe(200);
+    expect(created.data).toMatchObject({ dialPrefix: null, numberFormat: "international" });
+    const id = (created.data as { id: string }).id;
+    const patched = await call(patchTrunk, { method: "PATCH", cookie: owner, params: { id }, body: { dialPrefix: "0", numberFormat: "local" } });
+    expect(patched.data).toMatchObject({ dialPrefix: "0", numberFormat: "local" });
+    const row = await withOrg(panel.app, org, (q) => q.one<{ dial_prefix: string | null; number_format: string }>("select dial_prefix, number_format from trunks where id = $1", [id]));
+    expect(row).toEqual({ dial_prefix: "0", number_format: "local" });
+    // Outro campo não mexe no código nem no formato; o campo vazio limpa o código.
+    expect((await call(patchTrunk, { method: "PATCH", cookie: owner, params: { id }, body: { name: "CIP" } })).data).toMatchObject({ dialPrefix: "0", numberFormat: "local" });
+    expect((await call(patchTrunk, { method: "PATCH", cookie: owner, params: { id }, body: { dialPrefix: "" } })).data).toMatchObject({ dialPrefix: null });
+    for (const body of [{ dialPrefix: "0a" }, { dialPrefix: "1234567" }, { dialPrefix: "0\n[evil]" }, { numberFormat: "e164" }]) {
+      const refused = await call(patchTrunk, { method: "PATCH", cookie: owner, params: { id }, body });
+      expect([refused.status, refused.code]).toEqual([400, "validation_error"]);
+    }
+  });
+
   it("the allowed addresses and where the calls came from are zeroed only when the host or the mode changes, in the same write; changing only the extras or asking the filter route keeps them (R14, contract 7; T5)", async () => {
     const register = { name: "Por nome", host: "sip.zera.example.test", username: "5532", password: "senha-longa", authMode: "register" };
     const created = await call(createTrunk, { method: "POST", cookie: owner, body: register });

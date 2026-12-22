@@ -25,6 +25,7 @@ import { randomUUID } from "node:crypto";
 import { trunkEndpointName, type AriClient } from "./ari";
 import type { AttendantRoom } from "./attendants";
 import type { AudioSocketConnection } from "./audiosocket";
+import { dialNumber, loadLineDialing } from "./dial-number";
 import { messageOf, type Logger } from "./log";
 import { CALLER_HANGUP, noticeUnansweredTransfer } from "./transfer-notice";
 import type { IvrJob } from "./ivr-session";
@@ -247,7 +248,10 @@ export class AsteriskCalls {
       return;
     }
     try {
-      await this.deps.ari.setVariable(channelId, "DESKVOICE_TRANSFER_TO", call.transferTo.replace(/^\+/, ""));
+      // O número da transferência sai pela mesma linha e é discado como ela pede (código e formato da central, se
+      // houver). O `+` não vai, como sempre foi aqui.
+      const dialing = await withOrg(this.deps.db, call.organizationId, (q) => loadLineDialing(q, call.trunkId));
+      await this.deps.ari.setVariable(channelId, "DESKVOICE_TRANSFER_TO", dialNumber(call.transferTo, { ...dialing, keepPlus: false }));
       await this.deps.ari.setVariable(channelId, "DESKVOICE_TRUNK", trunkEndpointName(call.trunkId));
       await this.deps.ari.continueDialplan(channelId, "deskvoice-transfer", "s");
     } catch (error) {

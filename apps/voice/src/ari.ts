@@ -13,6 +13,7 @@
  */
 import WebSocket from "ws";
 import { z } from "zod";
+import { dialNumber, type DialOptions } from "./dial-number";
 import { messageOf, silentLogger, type Logger } from "./log";
 import { realSchedule, type Schedule } from "./transport";
 
@@ -230,9 +231,11 @@ export class AriError extends Error {
  * inteiro (`keepPlus`): a Twilio recusa o número sem `+` com o erro 32101 (#675). O Asterisk da
  * imagem fixada no Compose (20.20.1) aceita o `+` no Request-URI, com o destino por IP e por nome
  * (medido em 01/12/2026: `INVITE sip:+14155550123@<destino>`).
+ *
+ * A linha que passa por uma central telefônica (PABX) leva o código dela na frente e o número no formato que ela
+ * pede (`prefix`, `format`): ver `dialNumber`.
  */
-export const dialString = (toE164: string, trunkId: string, options: { keepPlus?: boolean } = {}): string =>
-  `PJSIP/${options.keepPlus === true ? toE164 : toE164.replace(/^\+/, "")}@${trunkEndpointName(trunkId)}`;
+export const dialString = (toE164: string, trunkId: string, options: DialOptions = {}): string => `PJSIP/${dialNumber(toE164, options)}@${trunkEndpointName(trunkId)}`;
 
 /** Nome do endpoint PJSIP de um tronco. `trunks.ts` gera com este nome e `inbound.ts` lê de volta. */
 export const trunkEndpointName = (trunkId: string): string => `trunk-${trunkId}`;

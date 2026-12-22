@@ -141,7 +141,7 @@ export const AGENT_DEFAULTS: Omit<AgentValues, "name" | "engine"> = {
 };
 
 export const TRUNK_COLUMNS = `id, name, host, username, auth_mode as "authMode", caller_id_e164 as "callerId",
-  match_extra as "matchExtra", outbound_host as "outboundHost", status,
+  match_extra as "matchExtra", outbound_host as "outboundHost", dial_prefix as "dialPrefix", number_format as "numberFormat", status,
   inbound_allowed as "inboundAllowed", inbound_resolved_at as "inboundResolvedAt", true as "inboundFilter",
   inbound_seen as "inboundSeen", inbound_refused as "inboundRefused", inbound_warning as "inboundWarning", last_check_at as "lastCheckAt", last_error as "lastError", json_build_object('configured', secret_enc is not null) as secret`;
 
@@ -160,6 +160,10 @@ const trunkFields = z.object({
   matchExtra: z.array(trunkHost).max(16, "at most 16 extra addresses").optional(),
   // Nome ou IP do destino das ligações de saída; vazio vale o `host`.
   outboundHost: z.union([z.null(), z.literal("").transform(() => null), trunkHost]).optional(),
+  // A linha que passa por uma central telefônica (PABX): o código que ela pede antes do número (`0`) e o formato do
+  // número discado. Vazio, nada vai na frente; o formato padrão é o internacional, como sempre foi.
+  dialPrefix: z.union([z.null(), z.literal("").transform(() => null), z.string().trim().regex(/^[0-9*#]{1,6}$/, "use only digits, * and #, up to 6 characters")]).optional(),
+  numberFormat: z.enum(["international", "national", "local"]).optional(),
 });
 // `confirmOverlap`: a pessoa leu o aviso de que a faixa cruza a de outra organização (R8, fatia 10)
 // e salva mesmo assim. Não é coluna: só libera a gravação.
