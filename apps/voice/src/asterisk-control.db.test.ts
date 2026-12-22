@@ -735,6 +735,16 @@ describe("ligação de saída", { timeout: 120_000 }, () => {
     expect(ari.originated).toEqual([expect.objectContaining({ endpoint: `PJSIP/+5541999990000@trunk-${trunkId}`, channelId: callId })]);
   });
 
+  it("linha pela central (PABX): o código de rota na frente e o número local, sem o DDD da linha", async () => {
+    const { organizationId, trunkId, ari, dial } = await scene("outbound-pabx", "on");
+    await withSystem(app, (q) => q.exec("update trunks set dial_prefix = '0', number_format = 'local' where id = $1", [trunkId]));
+    await dial("+5531999998888");
+    await dial("+5569984178237");
+    const ids = (await callsOf(app, organizationId)).map((call) => call.id);
+    expect(ari.originated.map((call) => call.endpoint).sort()).toEqual([`PJSIP/0999998888@trunk-${trunkId}`, `PJSIP/069984178237@trunk-${trunkId}`].sort());
+    expect(ids).toHaveLength(2);
+  });
+
   // Corrida: sem a trava na política, as duas transações contam zero e as duas ligam.
   for (const [limit, code] of [["daily_cap_per_line", "daily_cap_reached"], ["max_attempts_per_contact", "attempts_exhausted"]] as const) {
     it(`duas ligações em paralelo com ${limit} = 1: exatamente uma sai, a outra recebe ${code}`, async () => {

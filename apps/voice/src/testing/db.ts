@@ -125,13 +125,15 @@ export async function createTrunk(
     callerId?: string | null;
     matchExtra?: string[];
     outboundHost?: string | null;
+    dialPrefix?: string | null;
+    numberFormat?: "international" | "national" | "local";
   } = {},
 ): Promise<string> {
   const id = randomUUID();
   const password = options.password === undefined ? "s3nha-do-tronco" : options.password;
   await withSystem(app, (q) =>
     q.exec(
-      "insert into trunks (id, organization_id, name, host, username, secret_enc, auth_mode, caller_id_e164, match_extra, outbound_host) values ($1, $2, 'Operadora', $3, $4, $5, $6, $7, $8, $9)",
+      "insert into trunks (id, organization_id, name, host, username, secret_enc, auth_mode, caller_id_e164, match_extra, outbound_host, dial_prefix, number_format) values ($1, $2, 'Operadora', $3, $4, $5, $6, $7, $8, $9, $10, $11)",
       [
         id,
         organizationId,
@@ -142,6 +144,8 @@ export async function createTrunk(
         options.callerId ?? null,
         options.matchExtra ?? [],
         options.outboundHost ?? null,
+        options.dialPrefix ?? null,
+        options.numberFormat ?? "international",
       ],
     ),
   );

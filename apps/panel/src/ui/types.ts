@@ -209,6 +209,10 @@ export interface Trunk {
   matchExtra: string[];
   /** Destino das ligações de saída, quando difere do `host`; `null` vale o `host`. */
   outboundHost: string | null;
+  /** O código que a central telefônica (PABX) pede antes do número, como `0`; `null`, nada vai na frente. */
+  dialPrefix: string | null;
+  /** Como o número brasileiro é discado: 55 + DDD + número, DDD + número, ou sem o DDD quando é o da linha. */
+  numberFormat: "international" | "national" | "local";
   /**
    * De quais endereços a central aceita a ligação desta linha, como o processo de voz calculou e
    * gravou. O painel nunca resolve nome: mostra o que está aqui. Vazio na linha ainda não aplicada

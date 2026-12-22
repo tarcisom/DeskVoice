@@ -66,6 +66,9 @@ describe("dialString", () => {
     expect(dialString("+5531999998888", "t1", { keepPlus: false })).toBe("PJSIP/5531999998888@trunk-t1");
     expect(dialString("+5531999998888", "t1", { keepPlus: true })).toBe("PJSIP/+5531999998888@trunk-t1");
   });
+  it("leva o código e o formato da central (PABX) que a linha pede", () => {
+    expect(dialString("+5569984178237", "t1", { prefix: "0", format: "local", lineE164: "+556934211129" })).toBe("PJSIP/0984178237@trunk-t1");
+  });
 });
 
 describe("cliente ARI", { timeout: 60_000 }, () => {
