@@ -322,7 +322,10 @@ if [ "$only_essential" = 0 ]; then
   elif ! have ss; then
     add udp "Portas UDP locais" 0 aviso "não consegui conferir (comando ss ausente nesta máquina)"
   elif udp_ports_in_use | grep -qx 5060; then
-    add udp "Portas UDP locais" 0 ok "5060/udp aberta nesta máquina, áudio em $rtp_start-$rtp_end/udp. Isto não prova que o provedor deixa passar: a prova é uma ligação"
+    # A 5062/udp é a do PABX na rede local (transport-lan): só ela é dita, e só quando está aberta;
+    # a instalação sem PABX na rede não depende dela.
+    lan_port=""; if udp_ports_in_use | grep -qx 5062; then lan_port=" (e 5062/udp, do PABX da rede local)"; fi
+    add udp "Portas UDP locais" 0 ok "5060/udp aberta nesta máquina$lan_port, áudio em $rtp_start-$rtp_end/udp. Isto não prova que o provedor deixa passar: a prova é uma ligação"
   else
     add udp "Portas UDP locais" 0 falha "a porta 5060/udp não está aberta nesta máquina: a operadora não consegue entregar ligação"
   fi

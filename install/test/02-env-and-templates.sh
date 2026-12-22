@@ -98,6 +98,7 @@ equal "o manager.conf mudado é recarregado pelo módulo manager, sem reiniciar"
 # As portas que cada serviço publica (as linhas da lista `ports:` dele), de um Compose.
 published_ports() { awk '/^  [a-z-]+:/ { inside = 0 } /^    ports:/ { inside = 1; next } inside && /^    [a-z_]+:/ { inside = 0 } inside && /^ *- / { print }' "$1"; }
 check "o compose publica a 5060 do Asterisk (o leitor de portas enxerga a lista)" grep -q '5060:5060/udp' <(published_ports "$REPO/deploy/docker-compose.yml")
+check "o compose publica a 5062 do Asterisk (transport-lan, PABX da rede local)" grep -q '5062:5062/udp' <(published_ports "$REPO/deploy/docker-compose.yml")
 refuse "o compose nunca publica a 5038 (a AMI)" grep -q 5038 <(published_ports "$REPO/deploy/docker-compose.yml")
 lacks "o compose não monta mais arquivo direto do repositório" "$(grep -E '^\s+- \./asterisk/' "$D/docker-compose.yml")" "./asterisk/extensions.conf"
 # Sem o modelo do modules.conf, só a volta da atualização segue (a versão anterior pode ser de antes
@@ -213,7 +214,31 @@ contains "rtp.conf recebe o fim da faixa" "$(cat "$G/rtp.conf")" "rtpend=20200"
 contains "pjsip.conf anuncia o IP público no áudio" "$(cat "$G/pjsip.conf")" "external_media_address=198.51.100.7"
 contains "pjsip.conf anuncia o IP público na sinalização" "$(cat "$G/pjsip.conf")" "external_signaling_address=198.51.100.7"
 contains "pjsip.conf tolera a ausência do arquivo de troncos" "$(cat "$G/pjsip.conf")" "#tryinclude generated/pjsip_trunks.conf"
-lacks "nenhum \${...} do instalador sobra" "$(cat "$G"/*.conf | grep -E '\$\{(ARI_PASSWORD|PUBLIC_IP|RTP_START|RTP_END)\}')" '${'
+# O transport-lan: a linha de um PABX na rede local do servidor, anunciando o IP dessa rede.
+lan_block() { awk '/^\[/ { inside = ($0 == "[transport-lan]") } inside' "$G/pjsip.conf"; }
+contains "pjsip.conf tem o transport-lan na 5062" "$(lan_block)" "bind=0.0.0.0:5062"
+contains "sem LAN_IP gravado (instalação antiga), o transport-lan anuncia o IP público" "$(lan_block)" "external_signaling_address=198.51.100.7"
+lacks "o transport-lan não tem local_net (nenhum par SIP mora na rede do Docker)" "$(lan_block)" "local_net"
+echo 192.168.67.150 > "$FAKE_DIR/iface_ip"
+ensure_lan_ip
+equal "ensure_lan_ip grava o IP da placa de rede" 192.168.67.150 "$(env_get "$D/app.env" LAN_IP)"
+render_asterisk_config
+contains "transport-lan anuncia o LAN_IP no áudio" "$(lan_block)" "external_media_address=192.168.67.150"
+contains "transport-lan anuncia o LAN_IP na sinalização" "$(lan_block)" "external_signaling_address=192.168.67.150"
+contains "transport-udp segue com o IP público" "$(awk '/^\[/ { inside = ($0 == "[transport-udp]") } inside' "$G/pjsip.conf")" "external_signaling_address=198.51.100.7"
+echo 192.168.67.151 > "$FAKE_DIR/iface_ip"
+ensure_lan_ip --keep
+equal "atualizador (--keep): o LAN_IP gravado fica" 192.168.67.150 "$(env_get "$D/app.env" LAN_IP)"
+DESKVOICE_LAN_IP=10.1.2.3 ensure_lan_ip --keep
+equal "DESKVOICE_LAN_IP manda, mesmo com --keep" 10.1.2.3 "$(env_get "$D/app.env" LAN_IP)"
+refuse "DESKVOICE_LAN_IP inválido para com erro" bash -c "source '$KIT/_common.sh'; DESKVOICE_LAN_IP=10.1.2.300 ensure_lan_ip"
+equal "... e não grava nada" 10.1.2.3 "$(env_get "$D/app.env" LAN_IP)"
+out="$( ( interface_ip() { echo ""; }; ensure_lan_ip ) 2>&1 )"
+equal "sem descobrir o IP da rede local, vale o IP público" 198.51.100.7 "$(env_get "$D/app.env" LAN_IP)"
+contains "... e diz como informar" "$out" "DESKVOICE_LAN_IP"
+env_unset "$D/app.env" LAN_IP; echo 203.0.113.10 > "$FAKE_DIR/iface_ip"
+render_asterisk_config
+lacks "nenhum \${...} do instalador sobra" "$(cat "$G"/*.conf | grep -E '\$\{(ARI_PASSWORD|PUBLIC_IP|LAN_IP|RTP_START|RTP_END)\}')" '${'
 
 printf 'x=${EXTEN} y=${PUBLIC_IP} z=${PUBLIC_IP}\n' > "$SANDBOX/t.tmpl"
 PUBLIC_IP='1.2.3.4' render_template "$SANDBOX/t.tmpl" "$SANDBOX/t.out"

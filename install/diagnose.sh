@@ -60,9 +60,10 @@ collect() {
   echo "IP público configurado: $(env_get "$APP_ENV_FILE" PUBLIC_IP)"
   echo "IP público visto agora: $(discover_public_ip || true)"
   echo "IP da placa de rede:    $(interface_ip)"
+  echo "IP da rede local (PABX): $(env_get "$APP_ENV_FILE" LAN_IP)"
   if have ss; then
-    echo "--- UDP em escuta (5060 e faixa de áudio)"
-    try ss -Hlun | awk -v a="$(env_get "$ENV_FILE" RTP_START)" -v b="$(env_get "$ENV_FILE" RTP_END)" '{ n = split($4, p, ":"); port = p[n] + 0 } port == 5060 || (port >= a && port <= b && ++shown <= 5)'
+    echo "--- UDP em escuta (5060, 5062 do PABX da rede local e faixa de áudio)"
+    try ss -Hlun | awk -v a="$(env_get "$ENV_FILE" RTP_START)" -v b="$(env_get "$ENV_FILE" RTP_END)" '{ n = split($4, p, ":"); port = p[n] + 0 } port == 5060 || port == 5062 || (port >= a && port <= b && ++shown <= 5)'
     echo "--- TCP em escuta (80, 443)"
     try ss -Hltn | awk '{ n = split($4, p, ":") } p[n] == 80 || p[n] == 443'
   else echo "(comando ss ausente: sem teste de portas)"; fi

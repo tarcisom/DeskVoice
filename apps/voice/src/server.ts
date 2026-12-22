@@ -53,6 +53,8 @@ export interface VoiceServerDeps {
   /** Pasta das gravações. Sem ela, nenhuma chamada é gravada. */
   recordingsDir?: string;
   publicIp: string | null;
+  /** IP do servidor na rede local (`LAN_IP`), para a linha de um PABX na mesma rede. */
+  lanIp?: string | null;
   /** Usuário do Asterisk, que precisa ler o arquivo de troncos. Sem ele, o dono do arquivo não é trocado. */
   trunksOwner?: { uid: number; gid: number };
   host?: string;
@@ -107,7 +109,7 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
   }
   const approvals = await createApprovalWaiter(db, { schedule: deps.schedule, log });
   const sessionDeps: CallSessionDeps = { db, clock, engines: deps.engines, tools: deps.tools, secretKey: deps.secretKey, approvals, schedule: deps.schedule, log, recordingsDir: deps.recordingsDir, decisionModels: deps.decisionModels, ...(deps.simulatedPieces === true && { simulatedPieces: true }) };
-  const trunksDeps: TrunksDeps = { db, ari, clock, secretKey: deps.secretKey, file: deps.trunksFile, publicIp: deps.publicIp, owner: deps.trunksOwner, schedule: deps.schedule, resolve: deps.resolveName ?? resolveSipName, log };
+  const trunksDeps: TrunksDeps = { db, ari, clock, secretKey: deps.secretKey, file: deps.trunksFile, publicIp: deps.publicIp, lanIp: deps.lanIp ?? null, owner: deps.trunksOwner, schedule: deps.schedule, resolve: deps.resolveName ?? resolveSipName, log };
   const attendantTickets = createAttendantTickets(clock);
   const attendants = createAttendantRoom({
     db,

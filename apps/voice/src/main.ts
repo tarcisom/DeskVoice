@@ -34,6 +34,7 @@ const server = await startVoiceServer({
   trunksFile: process.env.ASTERISK_TRUNKS_FILE ?? DEFAULT_TRUNKS_FILE,
   recordingsDir: process.env.RECORDINGS_DIR ?? DEFAULT_RECORDINGS_DIR,
   publicIp: process.env.PUBLIC_IP ?? null,
+  lanIp: process.env.LAN_IP ?? null,
   wacalls: wacallsFromEnv(log),
   // A imagem do Asterisk roda como uid e gid 1000; o arquivo de troncos precisa ser dele.
   trunksOwner: { uid: Number(process.env.ASTERISK_UID ?? 1000), gid: Number(process.env.ASTERISK_GID ?? 1000) },

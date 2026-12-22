@@ -19,7 +19,9 @@
 #   - rodar duas vezes não duplica nada: cada porta tem uma regra só, conferida antes de inserir.
 #
 # Fechar 5060/udp deixa a telefonia muda: quem fecha a porta é quem sabe de onde vêm as ligações
-# (o provedor SIP). Por isso nada aqui é automático no instalador sem a variável
+# (o provedor SIP). A 5062/udp é a do PABX na rede local do servidor (transport-lan): só precisa
+# ser alcançável de dentro da rede. A regra daqui não olha a origem, então `apply 5062/udp` também
+# a fecha para o PABX: só feche se não houver linha de PABX na rede local. Por isso nada aqui é automático no instalador sem a variável
 # DESKVOICE_DOCKER_USER_DROP, e nada é fechado por padrão.
 #
 # IPv6 fica de fora de propósito: nenhuma sonda externa do projeto usou IPv6 até hoje, e o script

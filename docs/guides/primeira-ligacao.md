@@ -46,7 +46,9 @@ Se isso faz sentido para o seu caso, vale seguir para a instalação.
 | Uma chave de IA de voz | Do Gemini (Google) ou da OpenAI |
 
 Sobre a rede: a VPS precisa aceitar conexões nas portas 80 e 443 (painel), na porta 5060 em UDP
-(sinalização SIP) e na faixa de portas de áudio, que por padrão vai de 10000 a 10200 em UDP. Se
+(sinalização SIP) e na faixa de portas de áudio, que por padrão vai de 10000 a 10200 em UDP. A
+linha de um PABX na mesma rede local do servidor (um tronco com IP interno, como 192.168.x.x)
+entra pela porta 5062 em UDP, que só precisa ser alcançável de dentro dessa rede. Se
 a hospedagem tiver um firewall no painel dela, libere ali também: isso o instalador não
 consegue fazer por você.
 

@@ -282,6 +282,9 @@ services:
       # Só UDP. A ARI (8088) é o controle total das chamadas e nunca sai da rede interna, nem a AMI
       # (5038), de onde a voz lê os eventos de segurança: nenhuma das duas aparece aqui.
       - "5060:5060/udp"
+      # O `transport-lan` do pjsip: a linha de um PABX na rede local do servidor. Só precisa ser
+      # alcançável de dentro da rede local.
+      - "5062:5062/udp"
       # Faixa de RTP: precisa ser idêntica à de asterisk/generated/rtp.conf.
       - "${RTP_START:-10000}-${RTP_END:-10200}:${RTP_START:-10000}-${RTP_END:-10200}/udp"
     volumes:
