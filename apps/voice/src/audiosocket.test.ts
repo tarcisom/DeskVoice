@@ -251,6 +251,35 @@ describe("servidor AudioSocket", { timeout: 60_000 }, () => {
     expect(client.frames.length).toBe(4);
   });
 
+  it("com primeSilenceMs, manda o silêncio assim que a chamada se identifica, antes da fala, e o clearAudio não o apaga", async () => {
+    const time = manualTime();
+    const connections: AudioSocketConnection[] = [];
+    server = await startAudioSocketServer({ port: 0, host: "127.0.0.1", schedule: time.schedule, now: time.now, primeSilenceMs: 60, onConnection: (c) => void connections.push(c) });
+    client = await fakeAsterisk(server.port);
+    const asterisk = client;
+    asterisk.sendUuid(UUID);
+    const connection = await waitFor(() => connections[0], "the connection");
+    connection.sendAudio(pcm(1, 4));
+    connection.clearAudio();
+    connection.sendAudio(pcm(1, 5));
+    await waitFor(() => asterisk.frames.length === 1, "the first silence frame");
+    for (let expected = 2; expected <= 4; expected++) {
+      time.advance(20);
+      await waitFor(() => asterisk.frames.length === expected, `frame ${expected}`);
+    }
+    const payloads = asterisk.frames.map((frame) => frame.payload);
+    expect(payloads.slice(0, 3).every((payload) => payload.length === 320 && payload.every((byte) => byte === 0))).toBe(true);
+    expect(payloads[3]?.[0]).toBe(5);
+    expect(connection.spokenMs()).toBe(20);
+  });
+
+  it("sem primeSilenceMs, nada sai antes da fala", async () => {
+    const { time, client } = await identified();
+    time.advance(100);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(client.frames.length).toBe(0);
+  });
+
   it("o tom que não chegou a tocar porque a conexão fechou rejeita, e não vira tecla apertada", async () => {
     const { connection } = await identified();
     const played = connection.sendTone(pcm(10, 9));

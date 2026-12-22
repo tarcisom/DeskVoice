@@ -70,6 +70,14 @@ export interface AudioSocketServerOptions {
   /** Relógio monotônico em ms, para a cadência não derivar com o atraso dos timers. */
   now?: () => number;
   log?: Logger;
+  /**
+   * Silêncio que sai assim que a chamada se identifica, antes de qualquer fala, em ms (múltiplo de
+   * 20; 0 ou ausente: nada). Há central de PABX (a CIP 850 da Intelbras, por exemplo) que só manda o
+   * áudio dela depois de receber áudio de verdade do outro lado: o ruído de conforto do
+   * `rtp_keepalive` não basta, e sem isto a ligação fica muda até alguém falar daqui. Vai como tom
+   * (`sendTone`): o `clearAudio` não o apaga e ele não conta como fala.
+   */
+  primeSilenceMs?: number;
 }
 
 export interface AudioSocketServer {
@@ -241,6 +249,7 @@ export function startAudioSocketServer(options: AudioSocketServerOptions): Promi
   const schedule = options.schedule ?? realSchedule;
   const now = options.now ?? (() => performance.now());
   const log = options.log ?? silentLogger;
+  const primeFrames = Math.max(0, Math.floor((options.primeSilenceMs ?? 0) / FRAME_MS));
   const sockets = new Set<Socket>();
 
   const server = createServer((socket) => {
@@ -267,6 +276,7 @@ export function startAudioSocketServer(options: AudioSocketServerOptions): Promi
         if (type !== FRAME.UUID || payload.length !== UUID_BYTES) return fail("first frame is not a 16-byte UUID");
         cancelHandshake();
         connection = new Connection(formatUuid(payload), socket, schedule, now);
+        if (primeFrames > 0) void connection.sendTone(Buffer.alloc(primeFrames * FRAME_BYTES)).catch(() => undefined);
         options.onConnection(connection);
         return;
       }

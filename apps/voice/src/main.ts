@@ -28,6 +28,10 @@ const server = await startVoiceServer({
   ami,
   secretKey: config.secretKey,
   audioSocketPort: config.audioSocketPort,
+  // 200 ms de silêncio no começo de toda chamada do Asterisk: há central de PABX (CIP 850) que só manda
+  // o áudio dela depois de receber áudio daqui. Medido numa CIP 850: 200 ms destravam; o ruído de
+  // conforto do rtp_keepalive, não. Não atrasa de forma perceptível a primeira fala.
+  primeSilenceMs: 200,
   internalPort: Number(process.env.VOICE_INTERNAL_PORT ?? 8090),
   webPort: Number(process.env.VOICE_WEB_PORT ?? 8091),
   internalToken: process.env.INTERNAL_TOKEN,
