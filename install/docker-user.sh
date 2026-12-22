@@ -21,7 +21,8 @@
 # Fechar 5060/udp deixa a telefonia muda: quem fecha a porta é quem sabe de onde vêm as ligações
 # (o provedor SIP). A 5062/udp é a do PABX na rede local do servidor (transport-lan): só precisa
 # ser alcançável de dentro da rede. A regra daqui não olha a origem, então `apply 5062/udp` também
-# a fecha para o PABX: só feche se não houver linha de PABX na rede local. Por isso nada aqui é automático no instalador sem a variável
+# a fecha para o PABX: só feche se não houver linha de PABX na rede local. Por isso nada aqui é
+# automático no instalador sem a variável
 # DESKVOICE_DOCKER_USER_DROP, e nada é fechado por padrão.
 #
 # IPv6 fica de fora de propósito: nenhuma sonda externa do projeto usou IPv6 até hoje, e o script
@@ -33,7 +34,7 @@ VERB=""; SPECS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN_RULE=1 ;;
-    -h|--help) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     apply|show) [ -z "$VERB" ] || die "Só um comando por vez: recebi '$1' depois de '$VERB'." "Rode: bash install/docker-user.sh --help"
                 VERB="$1" ;;
     -*) die "Não conheço a opção $1." "Veja as opções com: bash install/docker-user.sh --help" ;;
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ -n "$VERB" ] || { sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0; }
+[ -n "$VERB" ] || { sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0; }
 
 SUDO=""; if [ "$(id -u)" != 0 ] && have sudo; then SUDO="sudo"; fi
 UNIT_NAME="deskvoice-docker-user"
