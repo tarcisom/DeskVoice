@@ -3,6 +3,12 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.67.0-au.6] - 2026-12-23
+
+### Corrigido
+
+- **Ligação muda com PABX que espera áudio do outro lado** Há central de PABX (a Intelbras CIP 850, por exemplo) que só começa a mandar o áudio dela depois de receber áudio de verdade do outro lado; o ruído de conforto do `rtp_keepalive` não basta. A ligação ficava muda até alguém falar daqui, e a IA que espera o "alô" não ouvia nada. Agora toda chamada do Asterisk começa com 200 ms de silêncio, antes da primeira fala. Medido numa CIP 850 de verdade: 200 ms destravam o áudio. Crédito: @tarcisom.
+
 ## [0.67.0-au.5] - 2026-12-22
 
 ### Adicionado
