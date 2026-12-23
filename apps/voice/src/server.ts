@@ -45,6 +45,8 @@ export interface VoiceServerDeps {
   ami?: AmiClient;
   secretKey: Buffer;
   audioSocketPort: number;
+  /** Silêncio no começo de toda chamada do Asterisk, em ms (ver `primeSilenceMs` do AudioSocket). Ausente: nada. */
+  primeSilenceMs?: number;
   internalPort: number;
   /** Porta do WebSocket público da chamada pelo navegador. */
   webPort: number;
@@ -159,6 +161,7 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
     schedule: deps.schedule,
     now: deps.now,
     log,
+    primeSilenceMs: deps.primeSilenceMs,
     onConnection(connection) {
       // A volta de uma transferência que ninguém atendeu: o áudio é da conversa que já existe.
       if (calls.resume(connection)) return;
