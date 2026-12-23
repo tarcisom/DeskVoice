@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { callTool, McpHttpError, McpProtocolError } from "../mcp/client";
 import { safeFetch, type SafeFetchOptions, type SafeResponse } from "../net/safe-fetch";
+import { crmNet } from "./crm-net";
 import { connectorBody, connectorHeaders } from "./http-request";
 import type { HttpConnector, WhatsAppMessage } from "./whatsapp";
 
@@ -26,6 +27,7 @@ export async function sendViaDeskcomm(connector: HttpConnector, message: WhatsAp
     return safeFetch(connector.url, { method: "POST", headers: connectorHeaders(connector.token, message), body: connectorBody(message) }, net);
   }
 
+  const own = crmNet(connector.crmUrl, net);
   const auth = { "Content-Type": "application/json", Authorization: `Bearer ${connector.token}` };
   const crm = (path: string) => new URL(path, connector.crmUrl).toString();
 
@@ -34,7 +36,7 @@ export async function sendViaDeskcomm(connector: HttpConnector, message: WhatsAp
     const opened = await safeFetch(
       crm("/api/v1/conversations/open-with-contact"),
       { method: "POST", headers: auth, body: JSON.stringify({ phone_number: message.to, channel_session_id: connector.channelSessionId }) },
-      net,
+      own,
     );
     if (!opened.ok) return opened;
     const conversationId = conversationOf(opened.body);
@@ -43,7 +45,7 @@ export async function sendViaDeskcomm(connector: HttpConnector, message: WhatsAp
     target = { conversation_id: conversationId };
   }
 
-  return safeFetch(crm("/api/v1/messages"), { method: "POST", headers: connectorHeaders(connector.token, message), body: JSON.stringify({ ...target, body: message.text }) }, net);
+  return safeFetch(crm("/api/v1/messages"), { method: "POST", headers: connectorHeaders(connector.token, message), body: JSON.stringify({ ...target, body: message.text }) }, own);
 }
 
 const opened = z.looseObject({ data: z.looseObject({ conversation_id: z.uuid() }) });
@@ -101,7 +103,8 @@ const channelList = z.looseObject({
 export async function checkDeskcomm(crm: { crmUrl: string; token: string }, net: SafeFetchOptions): Promise<DeskcommCheck> {
   const at = (path: string) => new URL(path, crm.crmUrl).toString();
   const timeoutMs = DESKCOMM_CHECK_TIMEOUT_SECONDS * 1000;
-  const [mcp, rest] = await Promise.all([checkMcp(at("/api/mcp"), crm.token, { ...net, timeoutMs }), checkRest(at("/api/v1/channel-sessions"), crm.token, { ...net, timeoutMs })]);
+  const own = crmNet(crm.crmUrl, net);
+  const [mcp, rest] = await Promise.all([checkMcp(at("/api/mcp"), crm.token, { ...own, timeoutMs }), checkRest(at("/api/v1/channel-sessions"), crm.token, { ...own, timeoutMs })]);
   return { mcp, rest: rest.result, channels: rest.channels };
 }
 

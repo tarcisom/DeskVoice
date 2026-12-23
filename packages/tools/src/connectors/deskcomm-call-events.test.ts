@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AttendantEventBody } from "@deskvoice/core";
 import { fakeFetch, fakeLookup } from "../../test/helpers";
 import { postCallEventToDeskcomm } from "./deskcomm-call-events";
@@ -32,6 +32,18 @@ describe("eventos de chamada para o AU", () => {
         body: BODY,
       },
     ]);
+  });
+
+  it("AU na mesma máquina (o domínio público resolve para dentro): o evento sai; com outra PUBLIC_URL, não", async () => {
+    const lookup = fakeLookup({ "au.exemplo.com": ["172.20.0.8"] });
+    try {
+      vi.stubEnv("PUBLIC_URL", "https://au.exemplo.com");
+      expect(await postCallEventToDeskcomm(AU, BODY, { fetch: fakeFetch(() => new Response("{}", { status: 200 })).fetch, lookup })).toEqual({ ok: true, status: 200 });
+      vi.stubEnv("PUBLIC_URL", "https://voz.exemplo.com");
+      expect(await postCallEventToDeskcomm(AU, BODY, { fetch: fakeFetch().fetch, lookup })).toEqual({ ok: false, reason: "unreachable", retry: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("sem conector deskcomm com endereço do AU, não manda nada", async () => {

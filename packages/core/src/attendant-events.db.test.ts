@@ -146,6 +146,20 @@ describe("caixa de saída dos eventos para o AU", () => {
     expect(refs).toEqual(["c-77", "c-77"]);
   });
 
+  it("sem telefone de quem ligou, o evento leva o que a linha informou; com telefone, o telefone vale", async () => {
+    for (const [phone, from] of [[null, "22"], ["+5531999990001", "+5531999990001"]] as const) {
+      const org = await createOrganization(app, `ev-ramal-${from}`);
+      const callId = await createCall(app, org, T0);
+      await withOrg(app, org, async (q) => {
+        await q.exec("update calls set from_e164 = $2 where id = $1", [callId, phone]);
+        await openAttendantCall(q, { callId, origin: "line", callerText: "22" }, T0);
+        await queueAttendantEvent(q, { callId, type: "ringing" }, T0);
+      });
+      const [due] = (await claimDueAttendantEvents(app, T0)).filter((d) => d.body.callId === callId);
+      expect(due?.body.from).toBe(from);
+    }
+  });
+
   it("chamada sem atendente não entra na caixa", async () => {
     const org = await createOrganization(app, "ev-sem");
     const callId = await createCall(app, org, T0);

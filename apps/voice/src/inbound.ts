@@ -87,6 +87,9 @@ function dialedTextOf(exten: string): string {
   return `“${Array.from(exten).slice(0, DIALED_TEXT_MAX).join("")}”`;
 }
 
+/** Quem ligou, quando não se lê como telefone: só dígitos e teclas (o ramal do PABX). "anonymous" e afins são ninguém. */
+const callerTextOf = (number: string | undefined): string | null => (number !== undefined && /^[+\d*#]{1,40}$/.test(number.trim()) ? number.trim() : null);
+
 const NOTICE: Record<Refusal, (dialed: string, limit: number) => string> = {
   no_agent: (dialed) => `Uma ligação para ${dialed} foi recusada porque nenhum agente atende esse número. Escolha o agente do número em Linha telefônica.`,
   agent_disabled: (dialed) => `Uma ligação para ${dialed} foi recusada porque o agente desse número está desligado. Ligue o agente ou escolha outro em Linha telefônica.`,
@@ -175,6 +178,7 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
   // número ou se todos os números dele tocam para os atendentes.
   const dialed = exten === "s" ? null : toE164(exten);
   const from = channel.caller?.number ? toE164(channel.caller.number) : null;
+  const callerText = from === null ? callerTextOf(channel.caller?.number) : null;
 
   const route = trunkId ? await resolveInboundRoute(db, trunkId, dialed) : null;
   if (!route) {
@@ -240,7 +244,7 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
       [route.organizationId, ivr || attendants ? null : route.agentId, from, to, answered ? "ringing" : "refused", answered ? null : refusal, clock.now(), answered ? null : clock.now(), voicemail !== null],
     );
     if (!call) throw new Error("Inbound call was not created");
-    if (attendants && !refusal) await openAttendantCall(q, { callId: call.id, origin: "line" }, clock.now());
+    if (attendants && !refusal) await openAttendantCall(q, { callId: call.id, origin: "line", callerText }, clock.now());
     if (refusal && !voicemail) {
       const overLimit = refusal === "inbound_limit_reached";
       await recordEvent(q, call.id, "call_refused", { reason: refusal, from, to, dialed: exten, ...(overLimit && { limit }), ...(voicemailOverLimit && { voicemail: true }) }, clock.now());

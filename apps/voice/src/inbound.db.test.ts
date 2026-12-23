@@ -136,6 +136,17 @@ describe("chamada recebida", { timeout: 120_000 }, () => {
     expect(await callsOf(app, group.organizationId)).toMatchObject([{ status: "ringing", to_e164: NUMBER, agent_id: null, end_reason: null }]);
   });
 
+  it("ligação de um ramal do PABX: o telefone fica nulo, e o ramal vai no evento para os atendentes", async () => {
+    for (const [number, caller] of [["22", "22"], ["anonymous", null]] as const) {
+      const { organizationId, trunkId } = await line(`inbound-ramal-${number}`, { agent: "none" });
+      await withSystem(app, (q) => q.exec("update phone_numbers set mode = 'attendants' where organization_id = $1", [organizationId]));
+      await receive({ ...channel(trunkId, "s"), caller: { number } });
+      expect(await callsOf(app, organizationId)).toMatchObject([{ status: "ringing", from_e164: null }]);
+      const opened = await withSystem(app, (q) => q.many("select caller_text from attendant_calls where organization_id = $1", [organizationId]));
+      expect(opened).toEqual([{ caller_text: caller }]);
+    }
+  });
+
   it("destino que não é número (DESA-544): um número atende pelo agente dele; dois recusam, e o aviso mostra o destino como texto", async () => {
     const single = await line("inbound-text-single");
     const { ari } = await receive(channel(single.trunkId, "abc"));

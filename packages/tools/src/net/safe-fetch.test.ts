@@ -255,6 +255,18 @@ describe("safeFetch pelo undici (conexão presa ao endereço conferido)", () => 
     expect(hits).toBe(before + 1);
   });
 
+  it("a origem confiável é a única que chega a um endereço interno, pelo undici de verdade", async () => {
+    const lookup = fakeLookup({ "au.example.com": ["127.0.0.1"], "outro.example.com": ["127.0.0.1"] });
+    const trustedOrigin = `http://au.example.com:${port}`;
+    expect((await safeFetch(`${trustedOrigin}/x`, {}, { lookup, trustedOrigin })).body).toBe("segredo interno");
+    const before = hits;
+    for (const url of [`http://outro.example.com:${port}/x`, `http://au.example.com:${port + 1}/x`, `https://au.example.com:${port}/x`, `http://127.0.0.1:${port}/x`]) {
+      await expect(safeFetch(url, {}, { lookup, trustedOrigin }), url).rejects.toThrow(UnsafeDestinationError);
+    }
+    await expect(safeFetch(`${trustedOrigin}/x`, {}, { lookup })).rejects.toThrow(UnsafeDestinationError);
+    expect(hits).toBe(before);
+  });
+
   it("o prazo interrompe, pelo undici de verdade, a leitura de um corpo que goteja", async () => {
     // O `fetch` injetado é o do undici sem guarda, para alcançar o servidor local: o que se mede é
     // o sinal do prazo parando a leitura do corpo, já com os cabeçalhos recebidos.

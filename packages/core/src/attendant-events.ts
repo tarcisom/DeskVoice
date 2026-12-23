@@ -33,6 +33,7 @@ export interface AttendantEventBody {
   type: AttendantEventType;
   at: string;
   direction: "inbound" | "outbound";
+  /** O telefone em E.164 ou, sem ele, o que a linha informou (o ramal do PABX, o número sem DDD). */
   from: string | null;
   to: string | null;
   origin: AttendantOrigin;
@@ -57,14 +58,14 @@ export interface DueAttendantEvent {
  */
 export async function openAttendantCall(
   q: OrgQuery,
-  input: { callId: string; origin: AttendantOrigin; requestedBy?: string | null; contactRef?: string | null },
+  input: { callId: string; origin: AttendantOrigin; requestedBy?: string | null; contactRef?: string | null; callerText?: string | null },
   at: Date,
 ): Promise<void> {
   await q.exec(
-    `insert into attendant_calls (organization_id, call_id, origin, requested_by, created_at, contact_ref) values ($1, $2, $3, $4, $5, $6)
+    `insert into attendant_calls (organization_id, call_id, origin, requested_by, created_at, contact_ref, caller_text) values ($1, $2, $3, $4, $5, $6, $7)
      on conflict (call_id) do update set terminal_type = null, ended_reason = null, claimed_by = null, claimed_at = null
       where attendant_calls.terminal_type = 'returned_to_ai' and excluded.origin = 'ai_transfer'`,
-    [q.organizationId, input.callId, input.origin, input.requestedBy ?? null, at, input.contactRef || null],
+    [q.organizationId, input.callId, input.origin, input.requestedBy ?? null, at, input.contactRef || null, input.callerText || null],
   );
 }
 
@@ -115,7 +116,7 @@ interface DueRow {
   reason: string | null;
   attempts: number;
   direction: "inbound" | "outbound";
-  from_e164: string | null;
+  from_text: string | null;
   to_e164: string | null;
   origin: AttendantOrigin;
   summary: string | null;
@@ -139,7 +140,7 @@ export async function claimDueAttendantEvents(db: Db, now: Date, limit = 20): Pr
          returning e.*
        )
        select c.organization_id, c.call_id, c.seq, c.type, c.at, c.user_id, c.reason, c.attempts,
-              calls.direction, calls.from_e164, calls.to_e164,
+              calls.direction, coalesce(calls.from_e164, ac.caller_text) as from_text, calls.to_e164,
               -- Na saída da IA, só o resultado é dela: o resto é a IA passando a ligação aos atendentes.
               case when ac.origin = 'ai_outbound' and c.type <> 'outbound_result' then 'ai_transfer' else ac.origin end as origin,
               case when c.type = 'outbound_result' then calls.summary end as summary,
@@ -160,7 +161,7 @@ export async function claimDueAttendantEvents(db: Db, now: Date, limit = 20): Pr
       type: row.type,
       at: row.at.toISOString(),
       direction: row.direction,
-      from: row.from_e164,
+      from: row.from_text,
       to: row.to_e164,
       origin: row.origin,
       userId: row.user_id,
