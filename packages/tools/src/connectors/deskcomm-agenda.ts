@@ -3,6 +3,7 @@ import { type Clock, toE164 } from "@deskvoice/core";
 import { z } from "zod";
 import { callTool, McpHttpError, type McpEndpoint, type McpNet } from "../mcp/client";
 import { safeFetch } from "../net/safe-fetch";
+import { crmNet } from "./crm-net";
 import {
   AgendaError,
   type AgendaAppointment,
@@ -140,7 +141,7 @@ export function createDeskcommAgendaClient(config: DeskcommAgendaConfig, deps: D
     headerName: "Authorization",
     secret: `Bearer ${config.token}`,
   };
-  const net = deps.net ?? {};
+  const net = crmNet(config.baseUrl, deps.net ?? {});
   const newKey = deps.newIdempotencyKey ?? randomUUID;
   /**
    * A última consulta de cada ligação foi provisória? A marcação que vem dela é dita como

@@ -1,5 +1,6 @@
 import type { AttendantEventBody } from "@deskvoice/core";
 import { safeFetch, SafeFetchTimeoutError, type SafeFetchOptions } from "../net/safe-fetch";
+import { crmNet } from "./crm-net";
 import type { WhatsAppConnector } from "./whatsapp";
 
 /**
@@ -28,7 +29,7 @@ export async function postCallEventToDeskcomm(connector: WhatsAppConnector | nul
         },
         body: JSON.stringify(body),
       },
-      { timeoutMs: TIMEOUT_MS, ...net, redirect: "error" },
+      { timeoutMs: TIMEOUT_MS, ...crmNet(connector.crmUrl, net), redirect: "error" },
     );
     if (response.ok) return { ok: true, status: response.status };
     return { ok: false, reason: "http", status: response.status, retry: response.status >= 500 || RETRYABLE_4XX.has(response.status) };

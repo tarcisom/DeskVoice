@@ -18,6 +18,11 @@ export interface SafeFetchOptions {
    */
   redirect?: "follow" | "error";
   /**
+   * A única origem que pode resolver para um endereço interno: a da própria instalação (`crmNet`). A comparação é da
+   * origem inteira (protocolo, nome e porta), a cada salto. Nunca vem de quem usa o painel.
+   */
+  trustedOrigin?: string;
+  /**
    * Conferida a cada pedaço lido, com o corpo lido até ali. `true` encerra a leitura sem esperar o
    * destino fechar a resposta, e o que foi lido volta como corpo, sem corte. O teto de bytes e o
    * prazo valem antes dela: o pedaço que passa do teto vira corte, mesmo que ela dissesse `true`.
@@ -83,10 +88,11 @@ export { isPublicAddress };
 
 const systemLookup: HostLookup = async (host) => (await dnsLookup(host, { all: true })).map((entry) => entry.address);
 
-async function assertPublicDestination(target: string, lookup: HostLookup): Promise<void> {
+async function assertPublicDestination(target: string, lookup: HostLookup, trustedOrigin?: string): Promise<void> {
   if (!URL.canParse(target)) throw new UnsafeDestinationError("Destination is not a valid URL");
   const url = new URL(target);
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new UnsafeDestinationError(`Protocol ${url.protocol} is not allowed: only http and https`);
+  if (trustedOrigin !== undefined && url.origin === trustedOrigin) return;
   // O parser de URL já normaliza as formas exóticas de IPv4 ("127.1", "0x7f000001", "2130706433").
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addresses = isIP(host) !== 0 ? [host] : await lookup(host);
@@ -135,11 +141,12 @@ function pickHeaders(response: Response, names: readonly string[] | undefined): 
  * guarda vale de fato, porque este é o endereço em que a conexão é aberta; conferir antes e
  * deixar o cliente resolver de novo abriria espaço para um DNS que troca a resposta (rebinding).
  */
-function guardedLookup(lookup: HostLookup): LookupFunction {
+function guardedLookup(lookup: HostLookup, trustedOrigin?: string): LookupFunction {
+  const trustedHost = trustedOrigin === undefined ? undefined : new URL(trustedOrigin).hostname;
   return (hostname, options, callback) => {
     lookup(hostname).then(
       (addresses) => {
-        const safe = addresses.filter(isPublicAddress).map((address) => ({ address, family: isIP(address) }));
+        const safe = addresses.filter((address) => hostname === trustedHost || isPublicAddress(address)).map((address) => ({ address, family: isIP(address) }));
         const first = safe[0];
         if (!first) {
           callback(new UnsafeDestinationError(`Host ${hostname} points to a non-public address`), "", 0);
@@ -167,7 +174,7 @@ type Fetch = (url: string, init: { method: string; headers: Record<string, strin
  */
 export async function safeFetch(target: string, request: SafeRequest = {}, options: SafeFetchOptions = {}): Promise<SafeResponse> {
   const lookup = options.lookup ?? systemLookup;
-  const agent = options.fetch ? undefined : new Agent({ connect: { lookup: guardedLookup(lookup) } });
+  const agent = options.fetch ? undefined : new Agent({ connect: { lookup: guardedLookup(lookup, options.trustedOrigin) } });
   // O `Response` do undici tem a mesma forma do global nas partes usadas aqui.
   const doFetch: Fetch = options.fetch ?? ((url, init) => undiciFetch(url, { ...init, dispatcher: agent }) as unknown as Promise<Response>);
   try {
@@ -200,7 +207,7 @@ async function followWithin(target: string, request: SafeRequest, doFetch: Fetch
   let { method = "GET", headers = {}, body } = request;
 
   for (let hop = 0; ; hop++) {
-    await assertPublicDestination(url, lookup);
+    await assertPublicDestination(url, lookup, options.trustedOrigin);
     const response = await doFetch(url, { method, headers, body, redirect: "manual", signal });
     const location = response.headers.get("location");
     if (response.status < 300 || response.status >= 400 || location === null) {

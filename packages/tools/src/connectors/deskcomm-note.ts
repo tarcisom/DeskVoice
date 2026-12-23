@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { safeFetch, SafeFetchTimeoutError, UnsafeDestinationError, type SafeFetchOptions } from "../net/safe-fetch";
+import { crmNet } from "./crm-net";
 import type { WhatsAppConnector } from "./whatsapp";
 
 /**
@@ -98,7 +99,7 @@ export async function postCallNoteToDeskcomm(connector: WhatsAppConnector | null
         headers: auth,
         body: JSON.stringify({ phone_number: note.phoneE164, ...(connector.channelSessionId !== undefined && { channel_session_id: connector.channelSessionId }) }),
       },
-      { ...net, redirect: "error" },
+      { ...crmNet(connector.crmUrl, net), redirect: "error" },
     );
     if (!response.ok) return openFailure(response.status, response.body);
     conversationId = conversationOf(response.body);
@@ -113,7 +114,7 @@ export async function postCallNoteToDeskcomm(connector: WhatsAppConnector | null
     const response = await safeFetch(
       crm(`/api/v1/conversations/${conversationId}/notes`),
       { method: "POST", headers: auth, body: JSON.stringify({ body: note.body.slice(0, DESKCOMM_NOTE_MAX) }) },
-      { ...net, redirect: "error" },
+      { ...crmNet(connector.crmUrl, net), redirect: "error" },
     );
     if (response.ok) return { ok: true, status: response.status };
     // O teto do token recusa antes de gravar: repetir é seguro.
