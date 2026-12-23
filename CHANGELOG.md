@@ -3,6 +3,12 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.67.0-au.7] - 2026-12-23
+
+### Corrigido
+
+- **Várias linhas do PABX no mesmo ramal tocam para os atendentes** O PABX que junta várias linhas num ramal só entrega a ligação sem dizer qual número foi discado, e a central recusava toda ligação da linha com mais de um número. Agora, se todos os números da linha tocam para os atendentes, a ligação toca para eles. Ela aparece no número principal da linha (o que é mostrado ao ligar), porque o PABX não informa por qual das linhas ela entrou. Com destinos diferentes entre os números, a recusa e o aviso continuam. Crédito: @tarcisom.
+
 ## [0.67.0-au.6] - 2026-12-23
 
 ### Corrigido
