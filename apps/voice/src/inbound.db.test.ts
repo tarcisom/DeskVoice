@@ -127,6 +127,15 @@ describe("chamada recebida", { timeout: 120_000 }, () => {
     expect(await callsOf(app, double.organizationId)).toMatchObject([{ status: "refused", end_reason: "no_agent", to_e164: null }]);
   });
 
+  it("PABX com várias linhas no mesmo ramal: `s` toca para os atendentes quando todos os números vão para eles", async () => {
+    const group = await line("inbound-s-group", { agent: "none", numbers: [NUMBER, "+553144445555"] });
+    await withSystem(app, (q) => q.exec("update phone_numbers set mode = 'attendants' where organization_id = $1", [group.organizationId]));
+    const { ari, expected } = await receive(channel(group.trunkId, "s"));
+    expect(ari.log.at(-1)).toBe("continue canal-1 deskvoice-audio,s");
+    expect(expected).toMatchObject([{ agentId: null, attendant: { origin: "line" } }]);
+    expect(await callsOf(app, group.organizationId)).toMatchObject([{ status: "ringing", to_e164: NUMBER, agent_id: null, end_reason: null }]);
+  });
+
   it("destino que não é número (DESA-544): um número atende pelo agente dele; dois recusam, e o aviso mostra o destino como texto", async () => {
     const single = await line("inbound-text-single");
     const { ari } = await receive(channel(single.trunkId, "abc"));

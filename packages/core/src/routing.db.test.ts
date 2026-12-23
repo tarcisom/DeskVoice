@@ -103,6 +103,26 @@ describe("resolveInboundRoute", () => {
       expect(await resolveInboundRoute(app, trunk, null)).toEqual({ organizationId: a.org, trunkId: trunk, authMode: "register", phoneNumberId: null, agentId: null });
     });
 
+    it("routes to the main number when every number of the trunk rings the attendants", async () => {
+      const trunk = await createTrunk(a.org);
+      const first = await createNumber(a.org, trunk, "+5531966660005", null);
+      const second = await createNumber(a.org, trunk, "+5531966660006", null);
+      const setMode = (id: string, mode: string) => withOrg(app, a.org, (q) => q.exec("update phone_numbers set mode = $2 where id = $1", [id, mode]));
+      const route = (phoneNumberId: string | null) => ({ organizationId: a.org, trunkId: trunk, authMode: "register", phoneNumberId, agentId: null });
+
+      // Só um dos dois para os atendentes: o destino depende da linha, e a central não sabe qual foi.
+      await setMode(first, "attendants");
+      expect(await resolveInboundRoute(app, trunk, null)).toEqual(route(null));
+
+      await setMode(second, "attendants");
+      expect(await resolveInboundRoute(app, trunk, null)).toEqual(route(first));
+
+      await withOrg(app, a.org, (q) => q.exec("update trunks set caller_id_e164 = '+5531966660006' where id = $1", [trunk]));
+      expect(await resolveInboundRoute(app, trunk, null)).toEqual(route(second));
+      // Quando a operadora informa o número, vale o informado.
+      expect(await resolveInboundRoute(app, trunk, "+5531966660005")).toEqual(route(first));
+    });
+
     it("does not count numbers of other trunks", async () => {
       const single = await createTrunk(b.org);
       const number = await createNumber(b.org, single, "+5531966660004", b.agent);

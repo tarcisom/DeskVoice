@@ -171,7 +171,8 @@ export async function handleInbound(deps: InboundDeps, channel: AriChannel): Pro
   const trunkId = TRUNK_CHANNEL.exec(channel.name ?? "")?.[1]?.toLowerCase();
   const exten = channel.dialplan?.exten ?? "s";
   // Tronco de um número só manda o literal "s" no lugar dos dígitos; o que não dá para ler como
-  // telefone é tratado do mesmo jeito, e a rota só sai se o tronco tiver um único número.
+  // telefone é tratado do mesmo jeito, e a rota só sai se o tronco tiver um único
+  // número ou se todos os números dele tocam para os atendentes.
   const dialed = exten === "s" ? null : toE164(exten);
   const from = channel.caller?.number ? toE164(channel.caller.number) : null;
 
