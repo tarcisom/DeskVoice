@@ -213,6 +213,8 @@ export function whatsappCallsLine(
 ): HealthCheck {
   if (!view) return warn("needs_database");
   if (view === "down") return warn("whatsapp_calls_service_down");
+  // A sessão adotada é do outro sistema: o serviço e o número desta tela não dizem nada sobre ela.
+  if (view.adoptedSessionName) return view.agentId ? ok("whatsapp_calls_adopted") : warn("whatsapp_calls_no_agent");
   if (view.service === "absent" || view.service === "removing") return ok("whatsapp_calls_absent");
   if (!view.available) return warn("whatsapp_calls_unavailable");
   if (view.service === "preparing") return ok("whatsapp_calls_preparing");

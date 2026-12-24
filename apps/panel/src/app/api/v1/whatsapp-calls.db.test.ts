@@ -423,6 +423,21 @@ describe("a session adopted from the integrated system", () => {
     expect([chosen.status, chosen.data]).toEqual([200, expect.objectContaining({ agentId, adoptedSessionName: name })]);
   });
 
+  it("adopted while the connection was being asked: refuses, records nothing and leaves no session of its own behind", async () => {
+    const { org, owner } = await upOrg("calls adopted midway");
+    const name = `org_${org.replaceAll("-", "")}`;
+    panel.deps.fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).endsWith("/whatsapp-calls/connect")) await adopt(org, name);
+      return response;
+    };
+
+    expect(refusal(await start(owner.cookie))).toEqual([409, "whatsapp_calls_adopted"]);
+    expect(wacalls.byName(`deskvoice_${org}`)).toBeUndefined();
+    expect(await state(owner.cookie)).toMatchObject({ adoptedSessionName: name, status: "disconnected" });
+    expect(await healthLine(owner.cookie)).toMatchObject({ status: "warn", reason: "whatsapp_calls_no_agent" });
+  });
+
   it("without an adoption, the view says so", async () => {
     const { owner } = await bareOrg("calls not adopted");
     expect(await state(owner.cookie)).toMatchObject({ adoptedSessionName: null });

@@ -162,6 +162,15 @@ describe("whatsapp calls line: the last answered call without sound from the cal
     expect(brief(whatsappCallsLine({ ...calls("agent"), service: "absent" }, lastCallAt, missing))).toBe("ok whatsapp_calls_absent");
     expect(brief(whatsappCallsLine({ ...calls("agent"), status: "disconnected" }, lastCallAt, missing))).toBe("warn whatsapp_calls_no_number");
   });
+
+  it("adopted from the integrated system: the own service and number do not count, only the agent does", () => {
+    const adopted = (agentId: string | null, service: WhatsAppCallsView["service"]): WhatsAppCallsView => ({ ...calls(agentId), service, status: "disconnected", connectedAt: null, adoptedSessionName: "org_a" });
+    for (const service of ["absent", "failed", "running"] as const) {
+      expect(brief(whatsappCallsLine(adopted("agent", service))), service).toBe("ok whatsapp_calls_adopted");
+      expect(brief(whatsappCallsLine(adopted(null, service))), service).toBe("warn whatsapp_calls_no_agent");
+    }
+    expect(brief(whatsappCallsLine("down"))).toBe("warn whatsapp_calls_service_down");
+  });
 });
 
 describe("panel, voice and the lines that ask the voice process", () => {

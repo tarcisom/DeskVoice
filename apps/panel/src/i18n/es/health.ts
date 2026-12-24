@@ -63,6 +63,7 @@ const health: HealthDictionary = {
     whatsapp_service_down: "el servicio de WhatsApp está instalado y no responde al panel",
     whatsapp_unavailable: "el servicio de WhatsApp fue pedido, pero esta instalación no tiene su clave",
     whatsapp_calls_absent: "servicio no instalado en este servidor (es lo predeterminado)",
+    whatsapp_calls_adopted: "el número lo conecta el sistema integrado, y el agente elegido aquí atiende",
     whatsapp_calls_preparing: "instalación pedida: el servidor levanta el servicio en unos minutos",
     whatsapp_calls_connected: "un número conectado, y el agente elegido atiende: la última llamada por WhatsApp llegó el {when}",
     whatsapp_calls_no_caller_audio: "la última llamada por WhatsApp atendida, el {when}, llegó sin ningún sonido de quien llamó",

@@ -197,21 +197,32 @@ export async function observeCalls(deps: ServerDeps, org: Org, organizationId: s
   return view({ ...stored, row }, true, qr);
 }
 
+const adoptedRefusal = (): ApiError =>
+  new ApiError(409, "whatsapp_calls_adopted", "The WhatsApp number of this organization is connected by the integrated system: there is nothing to connect here.");
+
 /** Pede ao WaCalls, pelo processo de voz, uma sessão nova: o QR Code chega em seguida. */
 export async function connectCalls(deps: ServerDeps, org: Org, session: Session, stored: CallsStored): Promise<WhatsAppCallsView> {
-  if (stored.adoptedSessionName) {
-    throw new ApiError(409, "whatsapp_calls_adopted", "The WhatsApp number of this organization is connected by the integrated system: there is nothing to connect here.");
-  }
+  if (stored.adoptedSessionName) throw adoptedRefusal();
   if (stored.service !== "running") throw new ApiError(409, "whatsapp_calls_service_absent", "The WhatsApp calls service is not running on this server: install it first.");
   const state = await ask(deps, "connect", session.organizationId);
   const now = deps.clock.now();
-  await org((q) =>
-    q.exec(
+  // `stored` foi lido antes do pedido ao WaCalls: o serviço integrado pode ter adotado uma sessão nesse
+  // meio-tempo. A trava é a mesma de `adoptWhatsAppSession`: quem grava primeiro vale, e nunca os dois.
+  const saved = await org(async (q) => {
+    await q.one("select 1 from organizations where id = $1 for no key update", [q.organizationId]);
+    if (await q.one("select 1 from whatsapp_call_adoptions")) return false;
+    await q.exec(
       `insert into whatsapp_call_sessions (organization_id, session_name, status, service_wanted, wacalls_session_id, updated_at) values ($1, $2, 'starting', true, $3, $4)
        on conflict (organization_id) do update set status = 'starting', failure = null, wacalls_session_id = excluded.wacalls_session_id, updated_at = excluded.updated_at`,
       [q.organizationId, sessionName(session.organizationId), state.session?.id ?? null, now],
-    ),
-  );
+    );
+    return true;
+  });
+  if (!saved) {
+    // A sessão própria que acabou de nascer não pode ficar solta no WaCalls. `disconnect` só alcança a própria.
+    await ask(deps, "disconnect", session.organizationId);
+    throw adoptedRefusal();
+  }
   return observeCalls(deps, org, session.organizationId, { withQr: !session.support });
 }
 
