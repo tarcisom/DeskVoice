@@ -62,6 +62,7 @@ const health = {
     whatsapp_service_down: "o serviço de WhatsApp está instalado e não responde ao painel",
     whatsapp_unavailable: "o serviço de WhatsApp foi pedido, mas esta instalação não tem a chave dele",
     whatsapp_calls_absent: "serviço não instalado neste servidor (é o padrão)",
+    whatsapp_calls_adopted: "o número é conectado pelo sistema integrado, e o agente escolhido aqui atende",
     whatsapp_calls_preparing: "instalação pedida: o servidor sobe o serviço em alguns minutos",
     whatsapp_calls_connected: "um número conectado, e o agente escolhido atende: a última ligação pelo WhatsApp chegou em {when}",
     whatsapp_calls_no_caller_audio: "a última ligação pelo WhatsApp atendida, em {when}, chegou sem nenhum som de quem ligou",
