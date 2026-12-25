@@ -3,6 +3,12 @@
 O que muda em cada versão do DeskVoice, na voz de quem opera a instalação.
 Este arquivo é montado a partir de `.changes/`; não edite à mão.
 
+## [0.67.0-au.9] - 2026-12-25
+
+### Corrigido
+
+- **A Saúde mostra certo a ligação pelo WhatsApp conectada pelo sistema integrado** Quando o número do WhatsApp é conectado pelo Atendimento Único, a tela de Saúde dizia que o serviço não estava instalado, mesmo com o agente atendendo. Agora ela diz que o número vem do sistema integrado, e avisa se falta escolher o agente. Também não é mais possível conectar um número próprio no mesmo instante em que o sistema integrado conecta o dele. Crédito: @tarcisom.
+
 ## [0.67.0-au.8] - 2026-12-23
 
 ### Corrigido
