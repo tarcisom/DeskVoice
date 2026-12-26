@@ -149,8 +149,7 @@ export async function claimDueAttendantEvents(db: Db, now: Date, limit = 20): Pr
               case when c.type = 'outbound_result' then calls.summary end as summary,
               ac.contact_ref,
               c.type = 'ended'
-                and exists (select 1 from call_events s where s.call_id = c.call_id and s.kind = 'attendant_recording_started')
-                and not exists (select 1 from call_events f where f.call_id = c.call_id and f.kind = 'recording_failed' and f.payload ->> 'attendant' = 'true') as recorded
+                and exists (select 1 from call_events s where s.call_id = c.call_id and s.kind = 'recording_saved' and s.payload ->> 'attendant' = 'true') as recorded
          from claimed c
          join calls on calls.id = c.call_id
          join attendant_calls ac on ac.call_id = c.call_id

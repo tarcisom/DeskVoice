@@ -1,5 +1,5 @@
 // A gravação do atendente sem banco: o aviso toca inteiro antes de qualquer coisa entrar no arquivo.
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { attendantRecordingPath, SPOKEN_LANGUAGES } from "@deskvoice/core";
@@ -54,13 +54,18 @@ describe("a gravação da conversa com o atendente", () => {
     let done = 0;
     recording.announce(leg, { sendAudio: (frame) => void heard.push(frame) }, () => void (done += 1));
     expect(leg.sent).toEqual(notice);
-    for (let i = 0; i < 5; i++) leg.hear(loud(9999));
+    // Um quadro na hora, os outros a cada 20 ms, mesmo com a linha muda; o que quem ligou diz não passa.
+    expect(heard).toHaveLength(1);
+    leg.hear(loud(9999));
+    time.advance(FRAME_MS);
+    expect(heard).toHaveLength(2);
+    time.advance(FRAME_MS * 5);
     expect(heard).toHaveLength(notice.length);
     expect(heard[0]).toHaveLength(ATTENDANT_FRAME_BYTES);
     // Dito durante o aviso: não entra no arquivo.
     recording.caller(loud(9999));
     recording.attendant(loud(9999));
-    time.advance(noticeMs - 1);
+    time.advance(noticeMs - FRAME_MS * 6 - 1);
     expect([done, recording.announced()]).toEqual([0, false]);
     time.advance(1);
     expect([done, recording.announced()]).toEqual([1, true]);
@@ -97,6 +102,31 @@ describe("a gravação da conversa com o atendente", () => {
     recording.cancelNotice(leg);
     expect([leg.cleared, recording.announced()]).toEqual([1, true]);
     await recording.finish();
+  });
+
+  it("o processo engasgou: o que faltou do aviso sai antes de a conversa abrir", async () => {
+    const { time, notice, recording, noticeMs } = await opened();
+    if (!recording) throw new Error("not opened");
+    let heard = 0;
+    let heardAtDone = 0;
+    recording.announce(fakeLeg(), { sendAudio: () => void (heard += 1) }, () => void (heardAtDone = heard));
+    time.stall(noticeMs);
+    expect([heard, heardAtDone]).toEqual([notice.length, notice.length]);
+    await recording.finish();
+  });
+
+  it("o arquivo some antes de fechar: avisa a falha e não diz que salvou", async () => {
+    const failures: string[] = [];
+    const { time, recording, noticeMs } = await opened({ onFailed: (reason) => void failures.push(reason) });
+    if (!recording) throw new Error("not opened");
+    recording.announce(fakeLeg(), { sendAudio: () => undefined }, () => undefined);
+    time.advance(noticeMs + FRAME_MS);
+    recording.caller(loud(1000));
+    // Uma pasta não vazia no lugar do `.wav`: o `rename` falha.
+    await mkdir(path.join(attendantRecordingPath(dir, ORG, CALL), "dentro"), { recursive: true });
+    expect(await recording.finish()).toBeNull();
+    expect(failures).toEqual(["write_failed"]);
+    expect(await readdir(path.join(dir, ORG))).toEqual([`${CALL}.attendant.wav`]);
   });
 
   it("a ligação acaba antes do fim do aviso: nenhum arquivo fica", async () => {

@@ -20,7 +20,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const callId = requireCallId(params);
     await requireVoiceOrganization(deps.db, id, "call_not_found");
     // O caminho leva a organização: a chamada de outra empresa não está nesta pasta.
-    const file = await open(attendantRecordingPath(deps.recordingsDir, id, callId)).catch(() => null);
+    const file = await open(attendantRecordingPath(deps.recordingsDir, id, callId)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
     if (!file) throw new ApiError(404, "recording_not_found", "This call has no recording.");
     try {
       const { size } = await file.stat();

@@ -65,6 +65,21 @@ describe("purge_attendant_recordings", () => {
     expect(await orgEventsOf(org)).toHaveLength(1);
   });
 
+  it("falha de disco: o pedido do titular volta em uma hora só com o que faltou, e a corrente diária não morre", async () => {
+    const org = await createOrganization(app, "atendente disco");
+    await mkdir(path.join(attendantRecordingPath(dir, org, A), "dentro"), { recursive: true });
+    await put(attendantRecordingPath(dir, org, B), 1);
+    await run(org, { callIds: [A, B] });
+    const again = (await tasksOf(app, org)).filter((row) => row.kind === KIND);
+    expect(again.map((row) => row.run_at)).toEqual([new Date(t0.getTime() + 60 * 60 * 1000)]);
+
+    const broken = await createOrganization(app, "atendente pasta");
+    // Um arquivo no lugar da pasta da organização: não dá para listar.
+    await writeFile(path.join(dir, broken), "x");
+    await expect(run(broken)).rejects.toThrow();
+    expect(await queuedOf(broken)).toEqual([new Date(t0.getTime() + DAY_MS)]);
+  });
+
   it("ligar começa uma corrente só, e desligar e ligar de novo não abre outra", async () => {
     const org = await createOrganization(app, "atendente liga");
     for (const enabled of [true, true, false, true]) await withOrg(app, org, (q) => setAttendantRecording(q, enabled, t0));

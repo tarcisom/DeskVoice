@@ -51,10 +51,11 @@ export const purgeAttendantRecordings = (dir: string, organizationId: string, be
 
 /**
  * Apaga a gravação do atendente de cada chamada pedida. O `.part` sai antes do `.wav`, pelo mesmo motivo
- * de `removeErasedRecordings`. Devolve quantos arquivos saíram; falha de disco lança, e a fila repete.
+ * de `removeErasedRecordings`. A falha numa chamada não impede as outras: volta em `failed`, para repetir.
  */
-export async function removeAttendantRecordings(dir: string, organizationId: string, callIds: readonly string[]): Promise<number> {
+export async function removeAttendantRecordings(dir: string, organizationId: string, callIds: readonly string[]): Promise<{ removed: number; failed: string[] }> {
   let removed = 0;
+  const failed = new Set<string>();
   for (const callId of callIds) {
     if (!UUID.test(callId)) throw new Error("removeAttendantRecordings needs call ids");
     const file = attendantRecordingPath(dir, organizationId, callId);
@@ -62,14 +63,14 @@ export async function removeAttendantRecordings(dir: string, organizationId: str
       const gone = await rm(target).then(
         () => true,
         (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") return false;
-          throw error;
+          if (error.code !== "ENOENT") failed.add(callId);
+          return false;
         },
       );
       if (gone) removed += 1;
     }
   }
-  return removed;
+  return { removed, failed: [...failed] };
 }
 
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -85,14 +86,15 @@ async function recordingNames(dir: string, organizationId: string): Promise<stri
 /**
  * Prazo de guarda das gravações: apaga as de UMA organização gravadas antes de `before` e devolve
  * quantas saíram. A data é a do arquivo, escrito quando a chamada termina. Sem pasta (nenhuma
- * chamada gravada ainda), não há o que apagar.
+ * chamada gravada ainda), não há o que apagar. A conversa com o atendente fica de fora: o prazo dela é
+ * outro (`purgeAttendantRecordings`).
  */
-export const purgeRecordings = (dir: string, organizationId: string, before: Date): Promise<number> => purgeFiles(dir, organizationId, before, ".wav");
+export const purgeRecordings = (dir: string, organizationId: string, before: Date): Promise<number> => purgeFiles(dir, organizationId, before, ".wav", ATTENDANT_SUFFIX);
 
-async function purgeFiles(dir: string, organizationId: string, before: Date, suffix: string): Promise<number> {
+async function purgeFiles(dir: string, organizationId: string, before: Date, suffix: string, except?: string): Promise<number> {
   let removed = 0;
   for (const name of await recordingNames(dir, organizationId)) {
-    if (!name.endsWith(suffix)) continue;
+    if (!name.endsWith(suffix) || (except && name.endsWith(except))) continue;
     const file = path.join(dir, organizationId, name);
     const info = await stat(file).catch(() => null);
     if (!info || info.mtime >= before) continue;

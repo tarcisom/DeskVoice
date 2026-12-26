@@ -16,6 +16,8 @@ export async function attendantRecordingEnabled(q: OrgQuery): Promise<boolean> {
  */
 export async function setAttendantRecording(q: OrgQuery, enabled: boolean, now: Date): Promise<void> {
   const previous = await attendantRecordingEnabled(q);
+  // Também quando já estava ligada: ligar de novo repõe a corrente, se ela se perdeu.
+  if (enabled) await scheduleAttendantPurge(q, now);
   if (previous === enabled) return;
   if (enabled) {
     await q.exec(
@@ -23,7 +25,6 @@ export async function setAttendantRecording(q: OrgQuery, enabled: boolean, now: 
        on conflict (organization_id, key) do update set value = excluded.value, updated_at = excluded.updated_at`,
       [q.organizationId, ATTENDANT_RECORDING_SETTING, now],
     );
-    await scheduleAttendantPurge(q, now);
   } else await q.exec("delete from settings where key = $1", [ATTENDANT_RECORDING_SETTING]);
   await recordOrgEvent(q, "attendant_recording_changed", { from: previous, to: enabled }, now, null);
 }

@@ -64,6 +64,7 @@ export async function openAttendantRecording(options: AttendantRecordingOptions)
   const minFreeBytes = options.minFreeBytes ?? MIN_FREE_BYTES_TO_RECORD;
   // O relógio da gravação começa no fim do aviso, e não na abertura do arquivo.
   let since: number | undefined;
+  let failed = false;
   let file: Recording;
   try {
     const free = await freeBytes(dir);
@@ -73,6 +74,7 @@ export async function openAttendantRecording(options: AttendantRecordingOptions)
     }
     file = await startRecording(attendantRecordingPath(dir, organizationId, callId), () => (since === undefined ? 0 : now() - since), {
       onFailure: (reason, error) => {
+        failed = true;
         log("error", "the attendant recording failed; the call goes on without it", { callId, reason, error: error.message });
         options.onFailed(reason, error);
       },
@@ -95,18 +97,33 @@ export async function openAttendantRecording(options: AttendantRecordingOptions)
     announce(leg, attendant, done) {
       cancelNotice(leg);
       for (const frame of notice) leg.sendAudio(frame);
-      // Para o atendente, um quadro por quadro que chega de quem ligou: é o relógio de 20 ms da ponte. O
-      // que quem ligou diz por cima do aviso não vai a lugar nenhum.
+      // O que quem ligou diz por cima do aviso não vai a lugar nenhum.
+      leg.tapAudio(() => undefined);
+      // Para o atendente, um quadro a cada 20 ms do nosso relógio. O áudio de quem ligou não serve de
+      // relógio: há linha que só manda áudio depois de ouvir, e o atendente ficaria sem o aviso.
+      const startedAt = now();
       let next = 0;
-      leg.tapAudio(() => {
-        const frame = notice[next++];
-        if (frame) attendant.sendAudio(toAttendant(frame));
-      });
-      cancelTimer = schedule(() => {
+      const sendUpTo = (count: number): void => {
+        for (; next < Math.min(count, notice.length); next++) attendant.sendAudio(toAttendant(notice[next] as Buffer));
+      };
+      let cancelTick: () => void = () => undefined;
+      const tick = (): void => {
+        sendUpTo(Math.floor((now() - startedAt) / FRAME_MS) + 1);
+        if (next < notice.length) cancelTick = schedule(tick, FRAME_MS);
+      };
+      tick();
+      const cancelEnd = schedule(() => {
+        cancelTick();
         cancelTimer = undefined;
+        // O processo engasgou: o que faltou do aviso sai antes de a conversa abrir.
+        sendUpTo(notice.length);
         since = now();
         done();
       }, notice.length * FRAME_MS + NOTICE_TAIL_MS);
+      cancelTimer = () => {
+        cancelTick();
+        cancelEnd();
+      };
     },
     cancelNotice,
     caller(pcm) {
@@ -121,6 +138,8 @@ export async function openAttendantRecording(options: AttendantRecordingOptions)
         return (await file.finish()) || null;
       } catch (error) {
         log("error", "the attendant recording was discarded", { callId, error: messageOf(error) });
+        // Fechar ou renomear falhou no fim: `onFailure` é só da escrita durante a chamada.
+        if (!failed) options.onFailed("write_failed", error instanceof Error ? error : new Error(String(error)));
         return null;
       }
     },

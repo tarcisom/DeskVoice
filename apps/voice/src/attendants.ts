@@ -1,5 +1,5 @@
 import { WebSocketServer } from "ws";
-import { ATTENDANT_RECORDING_SETTING, attendantRecordingOf, queueAttendantEvent, recordEvent, VOICEMAIL_LANGUAGE_SETTING, voicemailLanguageOf, withOrg, type AttendantEventType, type AttendantOrigin, type Clock, type Db, type OrgQuery } from "@deskvoice/core";
+import { ATTENDANT_RECORDING_SETTING, attendantRecordingOf, queueAttendantEvent, recordEvent, scheduleAttendantPurge, VOICEMAIL_LANGUAGE_SETTING, voicemailLanguageOf, withOrg, type AttendantEventType, type AttendantOrigin, type Clock, type Db, type OrgQuery } from "@deskvoice/core";
 import { busyTone, createBacklogGuard, fromAttendant, RING_OFF_MS, RING_ON_MS, ringToneCycle, toAttendant } from "./attendant-audio";
 import { attendantRecordingNotice, openAttendantRecording, type AttendantRecording } from "./attendant-recording";
 import { CLOSE_ATTENDANT_UNAUTHORIZED, createAttendantSocket, type AttendantEndStatus, type AttendantSocket } from "./attendant-socket";
@@ -89,10 +89,20 @@ interface RoomCall {
   /** O arquivo da gravação ainda abre: o áudio espera por ele. */
   preparing?: boolean;
   recording?: AttendantRecording;
+  /** O arquivo não abriu a tempo: a ligação seguiu sem gravar, e a abertura tardia é descartada. */
+  recordingTooLate?: boolean;
+  /** A gravação fechando: o `ended` espera por ela, para dizer ao AU se há áudio. */
+  saving?: Promise<void>;
   cancelTimer: () => void;
   stopRing: () => void;
   settle: (outcome: RingOutcome) => void;
 }
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Quanto a ligação espera o arquivo da gravação abrir. Disco travado não pode deixar os dois no mudo. */
+export const RECORDING_OPEN_TIMEOUT_MS = 2000;
+/** Quanto o fim da ligação espera a gravação fechar antes de avisar o AU assim mesmo (sem áudio). */
+export const RECORDING_CLOSE_TIMEOUT_MS = 5000;
 
 const ENDED_STATUSES = new Set(["completed", "failed", "refused", "transferred"]);
 
@@ -171,7 +181,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
 
   async function openRecording(call: RoomCall, dir: string): Promise<void> {
     const notice = await call.notice;
-    if (!notice || call.state !== "bridged") return;
+    if (!notice || call.state !== "bridged" || call.recordingTooLate) return;
     const event = (kind: "recording_skipped" | "recording_failed", payload: Record<string, unknown>): void =>
       void write(call, kind, (q) => recordEvent(q, call.callId, kind, { ...payload, attendant: true }, clock.now()));
     const opened = await openAttendantRecording({
@@ -187,6 +197,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
       onFailed: (reason, error) => event("recording_failed", { reason, error: error.message }),
     });
     if (!opened) return;
+    if (call.recordingTooLate) return void (await opened.finish());
     call.recording = opened;
     // A ligação pode ter acabado enquanto o arquivo abria: fecha já, e o `.part` vazio some.
     if (live.get(call.callId) !== call) closeRecording(call);
@@ -195,14 +206,37 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
   function closeRecording(call: RoomCall): void {
     const recording = call.recording;
     if (!recording) return;
+    recording.cancelNotice(call.leg);
     call.recording = undefined;
     const closed = recording.finish().then((saved) =>
       saved
-        ? write(call, "recording_saved", (q) => recordEvent(q, call.callId, "recording_saved", { bytes: saved.bytes, sha256: saved.sha256, attendant: true }, clock.now()))
+        ? write(call, "recording_saved", async (q) => {
+            await recordEvent(q, call.callId, "recording_saved", { bytes: saved.bytes, sha256: saved.sha256, attendant: true }, clock.now());
+            // A gravação pode ter sido desligada durante a conversa e a rotina diária, sem achar arquivo, parado.
+            await scheduleAttendantPurge(q, new Date(clock.now().getTime() + DAY_MS));
+          })
         : undefined,
     );
-    closing.add(closed);
-    void closed.finally(() => closing.delete(closed));
+    track(closed);
+    call.saving = within(closed, RECORDING_CLOSE_TIMEOUT_MS).then((inTime) => {
+      if (!inTime) log("error", "the attendant recording did not close in time; the call ended without it", { callId: call.callId });
+    });
+  }
+
+  function track(work: Promise<void>): void {
+    closing.add(work);
+    void work.finally(() => closing.delete(work));
+  }
+
+  /** `false`: `work` não acabou no prazo (e segue por conta própria). `work` não pode falhar. */
+  function within(work: Promise<void>, ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const cancel = schedule(() => resolve(false), ms);
+      void work.then(() => {
+        cancel();
+        resolve(true);
+      });
+    });
   }
 
   /**
@@ -244,12 +278,19 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
     call.state = "bridged";
     if (deps.recordingsDir) {
       call.preparing = true;
-      void openRecording(call, deps.recordingsDir)
-        .catch((error: unknown) => log("error", "could not prepare the attendant recording", { callId: call.callId, error: messageOf(error) }))
-        .finally(() => {
-          call.preparing = false;
-          if (call.state === "bridged") wire(call);
-        });
+      const opening = openRecording(call, deps.recordingsDir).catch((error: unknown) =>
+        log("error", "could not prepare the attendant recording", { callId: call.callId, error: messageOf(error) }),
+      );
+      track(opening);
+      void within(opening, RECORDING_OPEN_TIMEOUT_MS).then((inTime) => {
+        if (!inTime) {
+          call.recordingTooLate = true;
+          log("error", "the attendant recording took too long to open; the call goes on without it", { callId: call.callId });
+          void write(call, "recording_skipped", (q) => recordEvent(q, call.callId, "recording_skipped", { reason: "unavailable", error: "timeout", attendant: true }, clock.now()));
+        }
+        call.preparing = false;
+        if (call.state === "bridged") wire(call);
+      });
     } else wire(call);
     void write(call, "attendant_connected", async (q) => {
       await recordEvent(q, call.callId, "attendant_connected", { userId: call.claimedBy ?? null }, clock.now());
@@ -324,11 +365,15 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
     call.leg?.tapAudio(null);
     call.socket?.end(socketStatus, reason);
     if (reason !== "caller_hangup") void call.leg?.hangup().catch((error: unknown) => log("error", "could not hang up the caller after the attendant", { callId: call.callId, error: messageOf(error) }));
-    void write(call, "attendant_ended", async (q) => {
-      await recordEvent(q, call.callId, "attendant_ended", { userId: call.claimedBy ?? null, reason }, clock.now());
-      await queue(q, call.callId, "ended", { userId: call.claimedBy ?? null, reason });
-      if (call.origin !== "ai_transfer") await closeLineCall(q, call.callId, "completed", reason);
-    });
+    const end = () =>
+      write(call, "attendant_ended", async (q) => {
+        await recordEvent(q, call.callId, "attendant_ended", { userId: call.claimedBy ?? null, reason }, clock.now());
+        await queue(q, call.callId, "ended", { userId: call.claimedBy ?? null, reason });
+        if (call.origin !== "ai_transfer") await closeLineCall(q, call.callId, "completed", reason);
+      });
+    // `track`: o encerramento do processo espera também este fim, que ainda pode estar esperando o arquivo.
+    if (call.saving) track(call.saving.then(end));
+    else void end();
   }
 
   async function unanswered(call: RoomCall): Promise<void> {
@@ -608,6 +653,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         const wasBridged = call.state === "bridged";
         forget(call);
         call.socket?.end("failed", "shutdown");
+        await call.saving;
         await write(call, "shutdown", async (q) => {
           await queue(q, call.callId, "ended", { userId: call.claimedBy ?? null, reason: "shutdown" });
           if (call.origin === "line" || call.origin === "attendant_outbound") await closeLineCall(q, call.callId, wasBridged ? "completed" : "failed", "shutdown");
@@ -619,7 +665,10 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         }
         call.settle("caller_left");
       }
-      await Promise.all(closing);
+      while (closing.size > 0) {
+        // Disco travado não prende o encerramento.
+        if (!(await within(Promise.all(closing).then(() => undefined), RECORDING_CLOSE_TIMEOUT_MS))) break;
+      }
       wss.close();
     },
   };

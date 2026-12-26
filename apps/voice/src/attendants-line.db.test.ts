@@ -271,13 +271,15 @@ describe("linha que toca direto para os atendentes", { timeout: 60_000 }, () => 
     if (!("ticket" in claim)) throw new Error("claim refused");
     const browser = attendantSocket(running.webPort, claim.ticket);
     await waitFor(() => timers.held().includes(noticeMs), "the notice");
-    expect(browser.texts.some((text) => text.type === "connected")).toBe(true);
+    await waitFor(() => browser.texts.some((text) => text.type === "connected"), "connected");
     // Enquanto o aviso toca, o atendente ouve o aviso, e não quem ligou.
     expect(await kindsOf(app, callId)).not.toContain("attendant_recording_started");
+    // Com a linha muda, o atendente ouve o aviso mesmo assim: o relógio é o nosso.
+    await waitFor(() => browser.frames.length === (noticeMs - NOTICE_TAIL_MS) / 20, "the notice at the attendant");
     timers.fire(noticeMs);
     await waitFor(async () => (await kindsOf(app, callId)).includes("attendant_recording_started"), "the recording to start");
     asterisk.sendAudio(100);
-    await waitFor(() => browser.frames.length >= 5, "the caller at the attendant");
+    await waitFor(() => browser.frames.length >= (noticeMs - NOTICE_TAIL_MS) / 20 + 5, "the caller at the attendant");
     browser.ws.send(JSON.stringify({ type: "hangup" }));
     await waitFor(async () => (await kindsOf(app, callId)).includes("recording_saved"), "the file to close");
     const wav = await readFile(attendantRecordingPath(path.join(scratch, "recordings"), organizationId, callId));

@@ -29,19 +29,27 @@ describe("as gravações do atendente", () => {
     expect((await readdir(path.join(dir, ORG))).sort()).toEqual([`${id(1)}.wav`, `${id(2)}.attendant.wav`]);
   });
 
-  it("o prazo da transcrição leva as duas", async () => {
+  it("o prazo da transcrição leva só a conversa com a IA", async () => {
     await put(recordingPath(dir, ORG, id(1)), OLD);
     await put(attendantRecordingPath(dir, ORG, id(1)), OLD);
-    expect(await purgeRecordings(dir, ORG, CUT)).toBe(2);
+    expect(await purgeRecordings(dir, ORG, CUT)).toBe(1);
+    expect(await readdir(path.join(dir, ORG))).toEqual([`${id(1)}.attendant.wav`]);
   });
 
   it("apagar por chamada: tira o .wav e o .part dela, e o que não existe não é erro", async () => {
     await put(attendantRecordingPath(dir, ORG, id(1)), NEW);
     await put(`${attendantRecordingPath(dir, ORG, id(2))}.part`, NEW);
     await put(attendantRecordingPath(dir, ORG, id(3)), NEW);
-    expect(await removeAttendantRecordings(dir, ORG, [id(1), id(2), id(4)])).toBe(2);
+    expect(await removeAttendantRecordings(dir, ORG, [id(1), id(2), id(4)])).toEqual({ removed: 2, failed: [] });
     expect(await readdir(path.join(dir, ORG))).toEqual([`${id(3)}.attendant.wav`]);
     await expect(removeAttendantRecordings(dir, ORG, ["../fora"])).rejects.toThrow();
+  });
+
+  it("uma que não sai não impede as outras, e volta em failed", async () => {
+    // Uma pasta não vazia no lugar do arquivo: o `rm` sem `recursive` recusa.
+    await mkdir(path.join(attendantRecordingPath(dir, ORG, id(1)), "dentro"), { recursive: true });
+    await put(attendantRecordingPath(dir, ORG, id(2)), NEW);
+    expect(await removeAttendantRecordings(dir, ORG, [id(1), id(2)])).toEqual({ removed: 1, failed: [id(1)] });
   });
 
   it("sabe se ainda há alguma, e organização sem pasta não tem", async () => {
