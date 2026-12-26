@@ -79,6 +79,8 @@ export const SUPPORT_SESSION_ROUTES: SupportSessionRoute[] = [
   forbid("service/organizations/[id]/whatsapp-adoption", "DELETE", "rota de serviço do Atendimento Único, sem sessão: adota/solta a sessão do WaCalls"),
   forbid("service/organizations/[id]/voice/calls/[callId]/claim", "POST", "rota de serviço do Atendimento Único, sem sessão: o atendente pega a chamada"),
   forbid("service/organizations/[id]/voice/calls/[callId]/hangup", "POST", "rota de serviço do Atendimento Único, sem sessão: desliga a chamada"),
+  forbid("service/organizations/[id]/voice/recording", "PUT", "rota de serviço do Atendimento Único, sem sessão: liga ou desliga a gravação da conversa com o atendente"),
+  forbid("service/organizations/[id]/voice/recordings/delete", "POST", "rota de serviço do Atendimento Único, sem sessão: apaga gravações de chamadas"),
   forbid("service/organizations/[id]/voice/calls/outbound", "POST", "rota de serviço do Atendimento Único, sem sessão: liga para fora"),
 
   // Destinos de saída que continuam recebendo dados depois da sessão.

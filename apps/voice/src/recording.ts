@@ -293,13 +293,24 @@ export async function startRecording(
       const bytes = recorder.end();
       if (bytes > 0) append(wavHeader(bytes, sampleRate), 0);
       await writing;
-      await handle.close();
+      try {
+        await handle.close();
+      } catch (error) {
+        await rm(partial, { force: true });
+        throw error;
+      }
       if (failure !== undefined || bytes === 0) {
         await rm(partial, { force: true });
         if (failure !== undefined) throw failure;
         return false;
       }
-      await rename(partial, file);
+      try {
+        await rename(partial, file);
+      } catch (error) {
+        // Sem isto o `.part`, com áudio, ficaria fora do prazo de guarda até o processo reiniciar.
+        await rm(partial, { force: true });
+        throw error;
+      }
       // Daqui em diante a gravação está salva, e nada mais pode fazê-la contar como perdida. O tamanho
       // sai da conta, e não de um `stat` que poderia falhar: o arquivo é o cabeçalho de 44 bytes mais
       // os bytes de áudio que o próprio cabeçalho declara. A impressão é um extra: se a leitura falhar,

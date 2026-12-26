@@ -2,7 +2,9 @@
 // (`au-voz-e2/docs/superpowers/specs/2026-12-20-voz-etapas3-4-atendente-e-saida-design.md`). O corpo de
 // sucesso vai dentro de `data`, como em toda rota de serviço; o motivo de `outbound_blocked` vai em
 // `error.reason`.
-import { FOUNDING_ORGANIZATION_KEY, withOrg, withSystem } from "@deskvoice/core";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { attendantRecordingPath, FOUNDING_ORGANIZATION_KEY, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { clearInstallationState, openTestDbs } from "../../../../../../../packages/core/test/helpers";
 import { SERVICE_TOKEN, call, startPanel, type Result } from "../../../../../test/kit";
@@ -10,6 +12,9 @@ import { GET as capabilities } from "./organizations/[id]/voice/capabilities/rou
 import { GET as callState } from "./organizations/[id]/voice/calls/[callId]/route";
 import { POST as claim } from "./organizations/[id]/voice/calls/[callId]/claim/route";
 import { POST as hangup } from "./organizations/[id]/voice/calls/[callId]/hangup/route";
+import { GET as audio } from "./organizations/[id]/voice/calls/[callId]/recording/route";
+import { GET as recording, PUT as setRecording } from "./organizations/[id]/voice/recording/route";
+import { POST as deleteRecordings } from "./organizations/[id]/voice/recordings/delete/route";
 import { POST as outbound } from "./organizations/[id]/voice/calls/outbound/route";
 import { POST as createOrganization } from "./organizations/route";
 
@@ -169,5 +174,46 @@ describe("rotas de voz do serviço integrado", () => {
     };
     expect(await send(outbound, "POST", { id }, body)).toMatchObject({ status: 502, code: "voice_unavailable" });
     expect((await send(outbound, "POST", { id }, { ...body, mode: "ai" })).status).toBe(400);
+  });
+
+  it("gravação do atendente: vem desligada, liga, desliga, e recusa sem o segredo e fora de alcance", async () => {
+    const id = await create();
+    expect((await call(recording, { method: "GET", params: { id } })).status).toBe(401);
+    expect((await call(setRecording, { method: "PUT", params: { id }, body: { enabled: true } })).status).toBe(401);
+    expect(await send(recording, "GET", { id: UNKNOWN })).toMatchObject({ status: 404, code: "organization_not_found" });
+    expect(await send(recording, "GET", { id })).toMatchObject({ status: 200, data: { enabled: false, retentionDays: 90 } });
+    expect(await send(setRecording, "PUT", { id }, { enabled: true })).toMatchObject({ status: 200, data: { enabled: true, retentionDays: 90 } });
+    expect(await send(recording, "GET", { id })).toMatchObject({ data: { enabled: true } });
+    // Não liga a gravação da IA nem a caixa postal: a chave é outra.
+    expect(await withOrg(panel.app, id, (q) => q.many("select key from settings where key like 'calls.%'"))).toEqual([{ key: "calls.attendant_recording_enabled" }]);
+    expect(await send(setRecording, "PUT", { id }, { enabled: false })).toMatchObject({ data: { enabled: false } });
+    expect((await send(setRecording, "PUT", { id }, { enabled: "sim" })).status).toBe(400);
+  });
+
+  it("o áudio: inteiro, por trecho, e 404 sem arquivo, de outra organização ou sem o segredo", async () => {
+    const id = await create();
+    const other = await create();
+    const file = attendantRecordingPath(panel.deps.recordingsDir, id, CALL);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "0123456789");
+    const get = (organizationId: string, headers: Record<string, string> = {}, callId = CALL): Promise<Response> =>
+      audio(new Request("http://painel/x", { headers: { ...AUTH, ...headers } }), { params: Promise.resolve({ id: organizationId, callId }) });
+    const whole = await get(id);
+    expect([whole.status, whole.headers.get("content-type"), whole.headers.get("content-length"), await whole.text()]).toEqual([200, "audio/wav", "10", "0123456789"]);
+    const part = await get(id, { range: "bytes=2-4" });
+    expect([part.status, part.headers.get("content-range"), await part.text()]).toEqual([206, "bytes 2-4/10", "234"]);
+    expect((await get(id, { range: "bytes=10-" })).status).toBe(416);
+    expect((await get(other)).status).toBe(404);
+    expect((await get(id, {}, UNKNOWN)).status).toBe(404);
+    expect((await get(id, {}, "..")).status).toBe(404);
+    expect((await get(id, { authorization: "Bearer errado" })).status).toBe(401);
+  });
+
+  it("apagar gravações: vira tarefa da rotina, e só aceita ids de chamada", async () => {
+    const id = await create();
+    expect(await send(deleteRecordings, "POST", { id }, { callIds: [CALL] })).toMatchObject({ status: 200, data: { queued: 1 } });
+    expect(await withOrg(panel.app, id, (q) => q.many("select kind, payload, status from tasks"))).toEqual([{ kind: "purge_attendant_recordings", payload: { callIds: [CALL] }, status: "queued" }]);
+    for (const callIds of [[], ["../fora"], undefined]) expect((await send(deleteRecordings, "POST", { id }, { callIds })).status).toBe(400);
+    expect(await send(deleteRecordings, "POST", { id: UNKNOWN }, { callIds: [CALL] })).toMatchObject({ status: 404 });
   });
 });

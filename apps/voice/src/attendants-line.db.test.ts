@@ -1,13 +1,14 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { encryptSecret, withSystem } from "@deskvoice/core";
+import { ATTENDANT_RECORDING_SETTING, attendantRecordingPath, encryptSecret, withSystem } from "@deskvoice/core";
 import { loadTools } from "@deskvoice/tools";
 import { createSimulatedEngine, type VoiceEngine } from "@deskvoice/voice-engine";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { openTestDbs } from "../../../packages/core/test/helpers";
 import { ATTENDANT_FRAME_BYTES } from "./attendant-audio";
+import { attendantRecordingNotice, NOTICE_TAIL_MS } from "./attendant-recording";
 import { ATTENDANT_GRACE_MS, ATTENDANT_RING_TIMEOUT_MS } from "./attendants";
 import { startVoiceServer, type VoiceServer } from "./server";
 import { callOf, createOrganization, createPhoneNumber, createTrunk, fakeAri, fakeClock, kindsOf, secretKey, testSchedule } from "./testing/db";
@@ -28,13 +29,14 @@ afterEach(async () => {
   server = undefined;
 });
 
-async function scene(label: string) {
+async function scene(label: string, options: { recording?: boolean } = {}) {
   const organizationId = await createOrganization(app, label);
   const trunkId = await createTrunk(app, organizationId);
   const numberId = await createPhoneNumber(app, organizationId, trunkId, "+553130000001", null);
   await withSystem(app, (q) => q.exec("update phone_numbers set mode = 'attendants' where id = $1", [numberId]));
   const connector = { type: "deskcomm", url: "https://au.exemplo.com/wa", crmUrl: "https://au.exemplo.com", token: encryptSecret("dsk_x", secretKey) };
   await withSystem(app, (q) => q.exec("insert into settings (organization_id, key, value, secret) values ($1, 'whatsapp.connector', $2, true)", [organizationId, JSON.stringify(connector)]));
+  if (options.recording) await withSystem(app, (q) => q.exec("insert into settings (organization_id, key, value, secret) values ($1, $2, 'true', false)", [organizationId, ATTENDANT_RECORDING_SETTING]));
   const clock = fakeClock();
   const timers = testSchedule();
   const ari = fakeAri();
@@ -260,5 +262,43 @@ describe("linha que toca direto para os atendentes", { timeout: 60_000 }, () => 
     asterisk.hangup();
     await waitFor(async () => (await callOf(app, callId)).status === "failed", "the call to end");
     expect(await running.attendants.claim({ organizationId, callId, userId: "u-1" })).toEqual({ code: "call_ended" });
+  });
+
+  it("com a gravação ligada: o aviso toca antes, a conversa vai para o arquivo próprio e o ended diz recorded", async () => {
+    const { organizationId, callId, asterisk, timers, posted, running } = await scene("linha-grava", { recording: true });
+    const noticeMs = (await attendantRecordingNotice("pt-BR")).length * 20 + NOTICE_TAIL_MS;
+    const claim = await running.attendants.claim({ organizationId, callId, userId: "u-1" });
+    if (!("ticket" in claim)) throw new Error("claim refused");
+    const browser = attendantSocket(running.webPort, claim.ticket);
+    await waitFor(() => timers.held().includes(noticeMs), "the notice");
+    await waitFor(() => browser.texts.some((text) => text.type === "connected"), "connected");
+    // Enquanto o aviso toca, o atendente ouve o aviso, e não quem ligou.
+    expect(await kindsOf(app, callId)).not.toContain("attendant_recording_started");
+    // Com a linha muda, o atendente ouve o aviso mesmo assim: o relógio é o nosso.
+    await waitFor(() => browser.frames.length === (noticeMs - NOTICE_TAIL_MS) / 20, "the notice at the attendant");
+    timers.fire(noticeMs);
+    await waitFor(async () => (await kindsOf(app, callId)).includes("attendant_recording_started"), "the recording to start");
+    asterisk.sendAudio(100);
+    await waitFor(() => browser.frames.length >= (noticeMs - NOTICE_TAIL_MS) / 20 + 5, "the caller at the attendant");
+    browser.ws.send(JSON.stringify({ type: "hangup" }));
+    await waitFor(async () => (await kindsOf(app, callId)).includes("recording_saved"), "the file to close");
+    const wav = await readFile(attendantRecordingPath(path.join(scratch, "recordings"), organizationId, callId));
+    expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(wav.length).toBeGreaterThan(44);
+    await waitFor(() => types(posted, callId).includes("ended"), "ended at the AU");
+    expect(posted.filter((body) => body.callId === callId).map((body) => [body.type, body.recorded])).toEqual([["ringing", false], ["claimed", false], ["connected", false], ["ended", true]]);
+  });
+
+  it("desligada, que é como vem: sem aviso, sem arquivo e recorded falso", async () => {
+    const { organizationId, callId, posted, running } = await scene("linha-nao-grava");
+    const claim = await running.attendants.claim({ organizationId, callId, userId: "u-1" });
+    if (!("ticket" in claim)) throw new Error("claim refused");
+    const browser = attendantSocket(running.webPort, claim.ticket);
+    await waitFor(() => browser.texts.some((text) => text.type === "connected"), "connected");
+    browser.ws.send(JSON.stringify({ type: "hangup" }));
+    await waitFor(() => types(posted, callId).includes("ended"), "ended at the AU");
+    expect(posted.find((body) => body.callId === callId && body.type === "ended")).toMatchObject({ recorded: false });
+    await expect(readFile(attendantRecordingPath(path.join(scratch, "recordings"), organizationId, callId))).rejects.toThrow();
+    expect(await kindsOf(app, callId)).not.toContain("attendant_recording_started");
   });
 });

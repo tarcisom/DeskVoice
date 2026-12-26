@@ -108,6 +108,13 @@ export function describe(entry: Entry, t: PrivacyDictionary, locale: Locale): st
       return fill(t.history.caller_data_exported, { who, phone: formatPhone(typeof p.phone === "string" ? p.phone : ""), calls: numberOf(p.calls), events: numberOf(p.events) });
     case "call_recording_changed":
       return fill(t.history.call_recording_changed, { who, state: p.to === true ? t.recordingStates.on : t.recordingStates.off });
+    case "attendant_recording_changed":
+      // Quem muda é o Atendimento Único, pela rota de serviço: não há pessoa daqui por trás.
+      return fill(t.history.attendant_recording_changed, { who: t.integratedService, state: p.to === true ? t.recordingStates.on : t.recordingStates.off });
+    case "attendant_recordings_purged":
+      return typeof p.retentionDays === "number"
+        ? fill(t.history.attendant_recordings_purged, { days: p.retentionDays, count: numberOf(p.count) })
+        : fill(t.attendantRecordingsRequested, { count: numberOf(p.count) });
     case "caller_data_erased":
       return fill(t.history.caller_data_erased, { who, suffix: typeof p.phoneSuffix === "string" ? p.phoneSuffix : "", calls: numberOf(p.calls), recordings: numberOf(p.recordings) });
     case "caller_recordings_erased": {

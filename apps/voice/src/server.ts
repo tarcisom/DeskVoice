@@ -120,6 +120,7 @@ export async function startVoiceServer(deps: VoiceServerDeps): Promise<VoiceServ
     now: deps.now ?? (() => performance.now()),
     log,
     tickets: attendantTickets,
+    ...(deps.recordingsDir !== undefined && { recordingsDir: deps.recordingsDir }),
     hangupChannel: (channelId) => ari.hangup(channelId),
   });
   const attendantDispatch = await startAttendantDispatch({ db, clock, schedule: deps.schedule ?? realSchedule, secretKey: deps.secretKey, log, net: deps.attendantNet });

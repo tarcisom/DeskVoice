@@ -500,6 +500,7 @@ const timeline = {
     attendant_connected: "Atendente na linha",
     attendants_unanswered: "Nenhum atendente pegou",
     attendant_ended: "Fim com atendente",
+    attendant_recording_started: "Aviso tocado, gravação da conversa com o atendente começou",
     attendant_event_failed: "Aviso ao Atendimento Único não entregue",
     unknown: "Evento",
   },

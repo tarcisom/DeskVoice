@@ -42,6 +42,8 @@ export interface AttendantEventBody {
   summary: string | null;
   /** O `contactRef` do pedido de saída do AU (§5.1), devolvido em todo evento da chamada; nulo quando o AU não pediu. */
   contactRef: string | null;
+  /** A conversa com o atendente foi gravada até o fim (só faz sentido no `ended`; antes dele, falso). */
+  recorded: boolean;
 }
 
 export interface DueAttendantEvent {
@@ -121,6 +123,7 @@ interface DueRow {
   origin: AttendantOrigin;
   summary: string | null;
   contact_ref: string | null;
+  recorded: boolean;
 }
 
 /** Para a instalação inteira: o despachante é um só por processo de voz. */
@@ -144,7 +147,9 @@ export async function claimDueAttendantEvents(db: Db, now: Date, limit = 20): Pr
               -- Na saída da IA, só o resultado é dela: o resto é a IA passando a ligação aos atendentes.
               case when ac.origin = 'ai_outbound' and c.type <> 'outbound_result' then 'ai_transfer' else ac.origin end as origin,
               case when c.type = 'outbound_result' then calls.summary end as summary,
-              ac.contact_ref
+              ac.contact_ref,
+              c.type = 'ended'
+                and exists (select 1 from call_events s where s.call_id = c.call_id and s.kind = 'recording_saved' and s.payload ->> 'attendant' = 'true') as recorded
          from claimed c
          join calls on calls.id = c.call_id
          join attendant_calls ac on ac.call_id = c.call_id
@@ -168,6 +173,7 @@ export async function claimDueAttendantEvents(db: Db, now: Date, limit = 20): Pr
       reason: row.reason,
       summary: row.summary,
       contactRef: row.contact_ref,
+      recorded: row.recorded,
     },
   }));
 }

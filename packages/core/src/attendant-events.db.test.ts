@@ -187,6 +187,7 @@ describe("caixa de saída dos eventos para o AU", () => {
       reason: null,
       summary: null,
       contactRef: null,
+      recorded: false,
     });
     // Reivindicado: não sai de novo enquanto está em voo.
     expect((await claimDueAttendantEvents(app, T0)).filter((due) => due.body.callId === callId)).toEqual([]);
