@@ -125,6 +125,7 @@ describe("call recording", () => {
   it("is not reachable through the generic settings route, which would skip the record", async () => {
     const org = await createOrganization(panel.app, "privacy recording settings route");
     const owner = await createUser(panel.app, org, "owner");
+    expect((await call(putSetting, { method: "PUT", cookie: owner.cookie, params: { key: "calls.attendant_recording_enabled" }, body: { value: true } })).status).toBe(400);
     const result = await call(putSetting, { method: "PUT", cookie: owner.cookie, params: { key: "calls.recording_enabled" }, body: { value: true } });
     expect(refusal(result)).toEqual([400, "unknown_setting"]);
   });

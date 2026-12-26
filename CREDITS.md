@@ -199,6 +199,9 @@ de cada base foi conferida no `MODEL_CARD` de cada voz:
 
 O comando que gera os três arquivos é `scripts/aviso-da-caixa-postal/gerar.sh`.
 
+O aviso de gravação da conversa com o atendente (`apps/voice/assets/attendant-recording-notice/`) é a frase
+"Esta ligação será gravada." recortada desses mesmos arquivos por `scripts/aviso-de-gravacao-do-atendente/gerar.ts`.
+
 ## Provedores de IA
 
 Os motores de voz direta usam as interfaces Gemini Live, do Google, e Realtime, da OpenAI.
