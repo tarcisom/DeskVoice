@@ -11,9 +11,75 @@ export const DEFAULT_RECORDINGS_DIR = "/recordings";
 export const CALL_RECORDING_SETTING = "calls.recording_enabled";
 export const callRecordingOf = (stored: unknown): boolean => stored === true;
 
+/**
+ * Gravação da conversa com o ATENDENTE humano (Atendimento Único), em chave própria: a de cima liga
+ * junto a gravação da IA e a caixa postal, que são outra decisão. Só `true` liga.
+ */
+export const ATTENDANT_RECORDING_SETTING = "calls.attendant_recording_enabled";
+export const attendantRecordingOf = (stored: unknown): boolean => stored === true;
+/** Prazo fixo de guarda da gravação do atendente (`purge_attendant_recordings`). */
+export const ATTENDANT_RECORDING_RETENTION_DAYS = 90;
+export const PURGE_ATTENDANT_RECORDINGS_TASK = "purge_attendant_recordings";
+const ATTENDANT_SUFFIX = ".attendant.wav";
+
 /** Onde fica a gravação de uma chamada: uma pasta por organização, um WAV por chamada. */
 export function recordingPath(dir: string, organizationId: string, callId: string): string {
   return path.join(dir, organizationId, `${callId}.wav`);
+}
+
+/**
+ * A conversa com o atendente tem arquivo próprio: na ligação que a IA transferiu, `<chamada>.wav` já é
+ * a conversa com ela.
+ */
+export function attendantRecordingPath(dir: string, organizationId: string, callId: string): string {
+  return path.join(dir, organizationId, `${callId}${ATTENDANT_SUFFIX}`);
+}
+
+/** Todos os arquivos que uma chamada pode ter deixado: quem apaga ou conta gravação passa por aqui. */
+export const recordingFiles = (dir: string, organizationId: string, callId: string): string[] => [
+  recordingPath(dir, organizationId, callId),
+  attendantRecordingPath(dir, organizationId, callId),
+];
+
+/** Há alguma gravação de atendente desta organização no disco? A corrente do expurgo segue enquanto houver. */
+export async function hasAttendantRecordings(dir: string, organizationId: string): Promise<boolean> {
+  return (await recordingNames(dir, organizationId)).some((name) => name.endsWith(ATTENDANT_SUFFIX));
+}
+
+/** O prazo da gravação do atendente: apaga as desta organização gravadas antes de `before`. */
+export const purgeAttendantRecordings = (dir: string, organizationId: string, before: Date): Promise<number> => purgeFiles(dir, organizationId, before, ATTENDANT_SUFFIX);
+
+/**
+ * Apaga a gravação do atendente de cada chamada pedida. O `.part` sai antes do `.wav`, pelo mesmo motivo
+ * de `removeErasedRecordings`. Devolve quantos arquivos saíram; falha de disco lança, e a fila repete.
+ */
+export async function removeAttendantRecordings(dir: string, organizationId: string, callIds: readonly string[]): Promise<number> {
+  let removed = 0;
+  for (const callId of callIds) {
+    if (!UUID.test(callId)) throw new Error("removeAttendantRecordings needs call ids");
+    const file = attendantRecordingPath(dir, organizationId, callId);
+    for (const target of [`${file}.part`, file]) {
+      const gone = await rm(target).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        },
+      );
+      if (gone) removed += 1;
+    }
+  }
+  return removed;
+}
+
+const UUID = /^[0-9a-f-]{36}$/i;
+
+async function recordingNames(dir: string, organizationId: string): Promise<string[]> {
+  if (!UUID.test(organizationId)) throw new Error("the recordings folder needs one organization id");
+  return readdir(path.join(dir, organizationId)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
 }
 
 /**
@@ -21,17 +87,13 @@ export function recordingPath(dir: string, organizationId: string, callId: strin
  * quantas saíram. A data é a do arquivo, escrito quando a chamada termina. Sem pasta (nenhuma
  * chamada gravada ainda), não há o que apagar.
  */
-export async function purgeRecordings(dir: string, organizationId: string, before: Date): Promise<number> {
-  if (!/^[0-9a-f-]{36}$/i.test(organizationId)) throw new Error("purgeRecordings needs one organization id");
-  const folder = path.join(dir, organizationId);
-  const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
+export const purgeRecordings = (dir: string, organizationId: string, before: Date): Promise<number> => purgeFiles(dir, organizationId, before, ".wav");
+
+async function purgeFiles(dir: string, organizationId: string, before: Date, suffix: string): Promise<number> {
   let removed = 0;
-  for (const name of names) {
-    if (!name.endsWith(".wav")) continue;
-    const file = path.join(folder, name);
+  for (const name of await recordingNames(dir, organizationId)) {
+    if (!name.endsWith(suffix)) continue;
+    const file = path.join(dir, organizationId, name);
     const info = await stat(file).catch(() => null);
     if (!info || info.mtime >= before) continue;
     await rm(file, { force: true });

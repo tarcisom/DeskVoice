@@ -1,6 +1,7 @@
 import { WebSocketServer } from "ws";
-import { queueAttendantEvent, recordEvent, withOrg, type AttendantEventType, type AttendantOrigin, type Clock, type Db, type OrgQuery } from "@deskvoice/core";
+import { ATTENDANT_RECORDING_SETTING, attendantRecordingOf, queueAttendantEvent, recordEvent, VOICEMAIL_LANGUAGE_SETTING, voicemailLanguageOf, withOrg, type AttendantEventType, type AttendantOrigin, type Clock, type Db, type OrgQuery } from "@deskvoice/core";
 import { busyTone, createBacklogGuard, fromAttendant, RING_OFF_MS, RING_ON_MS, ringToneCycle, toAttendant } from "./attendant-audio";
+import { attendantRecordingNotice, openAttendantRecording, type AttendantRecording } from "./attendant-recording";
 import { CLOSE_ATTENDANT_UNAUTHORIZED, createAttendantSocket, type AttendantEndStatus, type AttendantSocket } from "./attendant-socket";
 import { ATTENDANT_TICKET_TTL_SECONDS, type AttendantTickets } from "./attendant-tickets";
 import { messageOf, type Logger } from "./log";
@@ -43,6 +44,10 @@ export interface AttendantRoomDeps {
   now: () => number;
   log: Logger;
   tickets: AttendantTickets;
+  /** Pasta das gravações (`RECORDINGS_DIR`). Sem ela, a conversa com o atendente nunca é gravada. */
+  recordingsDir?: string;
+  /** Espaço livre mínimo para gravar (padrão `MIN_FREE_BYTES_TO_RECORD`). */
+  recordingMinFreeBytes?: number;
   /** Desliga um canal da ARI (a saída que ainda não atendeu). */
   hangupChannel(channelId: string): Promise<void>;
 }
@@ -79,6 +84,11 @@ interface RoomCall {
   /** O socket caiu sem `hangup`: o prazo para ele voltar (`ATTENDANT_GRACE_MS`) e o sinal de espera. */
   cancelGrace?: () => void;
   stopHold?: () => void;
+  /** O aviso de gravação no idioma da organização, ou `null` com a gravação do atendente desligada. */
+  notice: Promise<Buffer[] | null>;
+  /** O arquivo da gravação ainda abre: o áudio espera por ele. */
+  preparing?: boolean;
+  recording?: AttendantRecording;
   cancelTimer: () => void;
   stopRing: () => void;
   settle: (outcome: RingOutcome) => void;
@@ -140,20 +150,91 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
     await recordEvent(q, callId, "call_ended", { status, reason, costCents: 0, seconds }, clock.now());
   }
 
-  /** Liga o áudio da perna ao socket atual. Na troca de socket (novo claim do mesmo atendente), só isto roda de novo. */
+  /** O aviso de gravação da organização, lido enquanto toca. Falha de leitura não segura a ligação: ela segue sem gravar. */
+  async function noticeFor(organizationId: string, callId: string): Promise<Buffer[] | null> {
+    if (!deps.recordingsDir) return null;
+    try {
+      const rows = await withOrg(db, organizationId, (q) =>
+        q.many<{ key: string; value: unknown }>("select key, value from settings where key = any($1::text[])", [[ATTENDANT_RECORDING_SETTING, VOICEMAIL_LANGUAGE_SETTING]]),
+      );
+      const valueOf = (key: string): unknown => rows.find((row) => row.key === key)?.value;
+      if (!attendantRecordingOf(valueOf(ATTENDANT_RECORDING_SETTING))) return null;
+      return await attendantRecordingNotice(voicemailLanguageOf(valueOf(VOICEMAIL_LANGUAGE_SETTING)));
+    } catch (error) {
+      log("error", "could not read the attendant recording setting; the call goes on without recording", { callId, error: messageOf(error) });
+      return null;
+    }
+  }
+
+  // As gravações que ainda fecham: o encerramento do processo espera por elas.
+  const closing = new Set<Promise<void>>();
+
+  async function openRecording(call: RoomCall, dir: string): Promise<void> {
+    const notice = await call.notice;
+    if (!notice || call.state !== "bridged") return;
+    const event = (kind: "recording_skipped" | "recording_failed", payload: Record<string, unknown>): void =>
+      void write(call, kind, (q) => recordEvent(q, call.callId, kind, { ...payload, attendant: true }, clock.now()));
+    const opened = await openAttendantRecording({
+      dir,
+      organizationId: call.organizationId,
+      callId: call.callId,
+      notice,
+      now,
+      schedule,
+      log,
+      ...(deps.recordingMinFreeBytes !== undefined && { minFreeBytes: deps.recordingMinFreeBytes }),
+      onSkipped: (payload) => event("recording_skipped", payload),
+      onFailed: (reason, error) => event("recording_failed", { reason, error: error.message }),
+    });
+    if (!opened) return;
+    call.recording = opened;
+    // A ligação pode ter acabado enquanto o arquivo abria: fecha já, e o `.part` vazio some.
+    if (live.get(call.callId) !== call) closeRecording(call);
+  }
+
+  function closeRecording(call: RoomCall): void {
+    const recording = call.recording;
+    if (!recording) return;
+    call.recording = undefined;
+    const closed = recording.finish().then((saved) =>
+      saved
+        ? write(call, "recording_saved", (q) => recordEvent(q, call.callId, "recording_saved", { bytes: saved.bytes, sha256: saved.sha256, attendant: true }, clock.now()))
+        : undefined,
+    );
+    closing.add(closed);
+    void closed.finally(() => closing.delete(closed));
+  }
+
+  /**
+   * Liga o áudio da perna ao socket atual, depois do aviso de gravação quando ela está ligada. Na troca de
+   * socket (novo claim do mesmo atendente), só isto roda de novo.
+   */
   function wire(call: RoomCall): void {
-    const { leg, socket } = call;
-    if (!leg || !socket) return;
+    const { leg, socket, recording } = call;
+    if (!leg || !socket || call.preparing) return;
+    socket.connected();
+    if (!recording || recording.announced()) return connect(leg, socket, recording);
+    recording.announce(leg, socket, () => {
+      void write(call, "attendant_recording_started", (q) => recordEvent(q, call.callId, "attendant_recording_started", {}, clock.now()));
+      connect(leg, socket, recording);
+    });
+  }
+
+  function connect(leg: AttendantLeg, socket: AttendantSocket, recording: AttendantRecording | undefined): void {
     const guard = createBacklogGuard(BACKLOG_MAX_MS);
     // O áudio de quem ligou chega na cadência do Asterisk (20 ms): cada quadro dele é o relógio da trava.
     leg.tapAudio((pcm) => {
       guard.played();
-      if (pcm.length === FRAME_BYTES) socket.sendAudio(toAttendant(pcm));
+      if (pcm.length !== FRAME_BYTES) return;
+      recording?.caller(pcm);
+      socket.sendAudio(toAttendant(pcm));
     });
     socket.onAudio((frame) => {
-      if (guard.admit()) leg.sendAudio(fromAttendant(frame));
+      if (!guard.admit()) return;
+      const pcm = fromAttendant(frame);
+      recording?.attendant(pcm);
+      leg.sendAudio(pcm);
     });
-    socket.connected();
   }
 
   function bridge(call: RoomCall): void {
@@ -161,7 +242,15 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
     call.cancelTimer();
     call.stopRing();
     call.state = "bridged";
-    wire(call);
+    if (deps.recordingsDir) {
+      call.preparing = true;
+      void openRecording(call, deps.recordingsDir)
+        .catch((error: unknown) => log("error", "could not prepare the attendant recording", { callId: call.callId, error: messageOf(error) }))
+        .finally(() => {
+          call.preparing = false;
+          if (call.state === "bridged") wire(call);
+        });
+    } else wire(call);
     void write(call, "attendant_connected", async (q) => {
       await recordEvent(q, call.callId, "attendant_connected", { userId: call.claimedBy ?? null }, clock.now());
       await queue(q, call.callId, "connected", { userId: call.claimedBy ?? null });
@@ -185,6 +274,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
     recovered(call);
     tickets.revoke(call.callId);
     live.delete(call.callId);
+    closeRecording(call);
   }
 
   /** O sinal de espera para quem está na linha enquanto o atendente não volta. */
@@ -198,6 +288,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
   /** O socket do atendente caiu sem `hangup` (§5.2): a ligação espera ele voltar, por `ATTENDANT_GRACE_MS`. */
   function attendantLost(call: RoomCall): void {
     call.socket = undefined;
+    call.recording?.cancelNotice(call.leg);
     log("info", "attendant socket dropped; holding the call for the attendant to come back", { callId: call.callId, state: call.state });
     if (call.state === "bridged" && call.leg) hold(call, call.leg);
     call.cancelGrace?.();
@@ -309,6 +400,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
           origin,
           state: "ringing",
           leg,
+          notice: noticeFor(organizationId, callId),
           cancelTimer: () => undefined,
           stopRing: () => undefined,
           settle: (outcome) => {
@@ -409,6 +501,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         origin: "attendant_outbound",
         state: "dialing",
         claimedBy: userId,
+        notice: noticeFor(organizationId, callId),
         cancelTimer: () => undefined,
         stopRing: () => undefined,
         settle: () => undefined,
@@ -526,6 +619,7 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
         }
         call.settle("caller_left");
       }
+      await Promise.all(closing);
       wss.close();
     },
   };

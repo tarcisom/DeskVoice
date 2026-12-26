@@ -1,7 +1,7 @@
 import { access, rm } from "node:fs/promises";
 import { PURGED_ANALYSIS_SQL, PURGED_TRANSCRIPT, recordOrgEvent } from "./events";
 import { enqueueTask } from "./queue";
-import { recordingPath } from "./recordings";
+import { recordingFiles } from "./recordings";
 import type { Db, OrgQuery } from "./types";
 import { withOrg } from "./with-org";
 
@@ -118,8 +118,9 @@ const exists = (file: string): Promise<boolean> =>
 export async function countRecordings(dir: string, organizationId: string, callIds: string[]): Promise<number> {
   let found = 0;
   for (const callId of callIds) {
-    const file = recordingPath(dir, organizationId, callId);
-    if ((await exists(file)) || (await exists(`${file}.part`))) found += 1;
+    for (const file of recordingFiles(dir, organizationId, callId)) {
+      if ((await exists(file)) || (await exists(`${file}.part`))) found += 1;
+    }
   }
   return found;
 }
@@ -273,8 +274,7 @@ export async function removeErasedRecordings(db: Db, options: { dir: string; org
   let removed = 0;
   const errors: string[] = [];
   for (const { id } of ids) {
-    const file = recordingPath(dir, organizationId, id);
-    for (const target of [`${file}.part`, file]) {
+    for (const target of recordingFiles(dir, organizationId, id).flatMap((file) => [`${file}.part`, file])) {
       try {
         await rm(target);
         removed += 1;

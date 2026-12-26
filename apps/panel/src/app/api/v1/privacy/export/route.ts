@@ -1,5 +1,4 @@
-import { access } from "node:fs/promises";
-import { callerSideSql, recordOrgEvent, recordingPath } from "@deskvoice/core";
+import { callerSideSql, countRecordings, recordOrgEvent } from "@deskvoice/core";
 import { z } from "zod";
 import { handle } from "../../../../../server/context";
 import { phone } from "../../../../../server/shapes";
@@ -69,7 +68,7 @@ export const POST = handle({ body: z.object({ phone }), configure: true }, async
   const lines = (await q.many<{ line: Line }>(RECORD_SQL, [body.phone])).map((row) => row.line);
   // O que vale é o arquivo no disco, e não se a gravação estava ligada: o prazo de guarda já pode tê-lo apagado.
   for (const line of lines) {
-    if (line.type === "call") line.recording = await access(recordingPath(deps.recordingsDir, q.organizationId, String(line.call))).then(() => true, () => false);
+    if (line.type === "call") line.recording = (await countRecordings(deps.recordingsDir, q.organizationId, [String(line.call)])) > 0;
   }
   const count = (type: Line["type"]): number => lines.filter((line) => line.type === type).length;
   const counts = { calls: count("call"), events: count("event"), doNotCall: count("do_not_call") > 0, followUps: count("follow_up"), notes: count("note") };

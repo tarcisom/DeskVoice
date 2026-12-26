@@ -883,6 +883,14 @@ export function Timeline({
           ),
         };
       }
+      case "attendants_ringing":
+      case "attendant_claimed":
+      case "attendant_connected":
+      case "attendants_unanswered":
+      case "attendant_ended":
+      case "attendant_event_failed":
+      case "attendant_recording_started":
+        return { ...base, tone: "neutral", body: <Quiet>{e[event.kind]}</Quiet> };
       default:
         return { ...base, tone: "neutral", body: <Quiet>{e.unknown} <span className="data">{event.kind}</span></Quiet> };
     }

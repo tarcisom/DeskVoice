@@ -34,6 +34,7 @@ export * from "./public-address";
 export * from "./queue";
 export * from "./recorded-speech";
 export * from "./recordings";
+export * from "./attendant-recording";
 export * from "./remembered-text";
 export * from "./retention";
 export * from "./routing";

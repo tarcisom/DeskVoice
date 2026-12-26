@@ -16,7 +16,7 @@ const fixtureRoutine = (kind: string): string => `export default { kind: ${JSON.
 describe("loadRoutines", { timeout: 30_000 }, () => {
   it("descobre as rotinas da fundação", async () => {
     const routines = await loadRoutines();
-    expect([...routines.keys()].sort()).toEqual(["call_back", "classify_call_outcome", "deliver_crm_note", "deliver_notification", "deliver_webhook", "end_support_access", "erase_recordings", "expire_approval", "follow_up", "purge_caller_notes", "purge_transcripts", "review_call", "summarize_call", "transcribe_call"]);
+    expect([...routines.keys()].sort()).toEqual(["call_back", "classify_call_outcome", "deliver_crm_note", "deliver_notification", "deliver_webhook", "end_support_access", "erase_recordings", "expire_approval", "follow_up", "purge_attendant_recordings", "purge_caller_notes", "purge_transcripts", "review_call", "summarize_call", "transcribe_call"]);
   });
 
   it("rotina nova é só um arquivo novo na pasta; arquivo de teste é ignorado", async () => {

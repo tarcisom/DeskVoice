@@ -492,6 +492,7 @@ const timeline: TimelineDictionary = {
     attendant_connected: "Attendant on the line",
     attendants_unanswered: "No attendant picked up",
     attendant_ended: "Ended with attendant",
+    attendant_recording_started: "Notice played, recording of the call with the attendant started",
     attendant_event_failed: "Notice to Atendimento Único not delivered",
     unknown: "Event",
   },

@@ -492,6 +492,7 @@ const timeline: TimelineDictionary = {
     attendant_connected: "Agente en línea",
     attendants_unanswered: "Ningún agente atendió",
     attendant_ended: "Fin con agente",
+    attendant_recording_started: "Aviso reproducido, empezó la grabación de la conversación con el agente",
     attendant_event_failed: "Aviso al Atendimento Único no entregado",
     unknown: "Evento",
   },

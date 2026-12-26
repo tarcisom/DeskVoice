@@ -26,6 +26,12 @@ export function requireServiceToken(request: Request, expected: string | undefin
   if (!timingSafeEqual(digest(got), digest(expected))) throw new ApiError(401, "unauthenticated", "The service token is missing or wrong.");
 }
 
+/** O id da organização na rota: fora do formato é 404, sem tocar o banco. */
+export function requireOrganizationId(params: { id?: string }): string {
+  if (params.id === undefined || !UUID.test(params.id)) throw notFound();
+  return params.id;
+}
+
 /** Os erros conhecidos do núcleo (`service-organizations.ts`, `sso-tickets.ts`, `whatsapp-adoption.ts`), cada um com o seu status. */
 const KNOWN_ERRORS: Record<string, [number, string]> = {
   invalid_name: [400, "The name is empty."],
@@ -66,7 +72,7 @@ export function handleService<S extends ZodType = ZodType<undefined>>(
 ): ReturnType<typeof handlePublic> {
   return handlePublic({ support: options.support }, async ({ request, deps, params }) => {
     requireServiceToken(request, deps.serviceToken);
-    if (params.id !== undefined && !UUID.test(params.id)) throw notFound();
+    if (params.id !== undefined) requireOrganizationId(params);
     const body = await parseBody(request, options.body);
     try {
       return await fn({ body, deps, id: params.id ?? "", params });
