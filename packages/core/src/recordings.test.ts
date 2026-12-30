@@ -3,10 +3,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ATTENDANT_MP3_BITRATE,
   ATTENDANT_RECORDING_RETENTION_DAYS,
   attendantMp3Path,
+  attendantQuotaOf,
   attendantRecordingCandidates,
   attendantRecordingPath,
+  attendantRecordingSeconds,
+  attendantRecordingUsage,
+  attendantWavCallIds,
+  enforceAttendantQuota,
   hasAttendantRecordings,
   purgeAttendantRecordings,
   purgeRecordings,
@@ -108,5 +114,67 @@ describe("a gravação do atendente em MP3", () => {
     await put(`${attendantMp3Path(dir, ORG, id(1))}.part`, NEW);
     expect(await removeAttendantRecordings(dir, ORG, [id(1)])).toEqual({ removed: 2, failed: [] });
     expect(await readdir(path.join(dir, ORG))).toEqual([]);
+  });
+});
+
+describe("o uso e a cota de horas da gravação do atendente", () => {
+  // 20 s de MP3 a 32 kbit/s são 80 000 bytes; 10 s de WAV estéreo a 8 kHz são 44 + 320 000 bytes.
+  const MP3_20S = 80_000;
+  const WAV_10S = 44 + 320_000;
+  const sized = async (file: string, bytes: number, at: Date): Promise<void> => {
+    await writeFile(file, Buffer.alloc(bytes));
+    await utimes(file, at, at);
+  };
+  const day = (n: number): Date => new Date(`2026-06-0${n}T00:00:00Z`);
+
+  it("a duração sai do tamanho: MP3 pela taxa fixa, WAV pelo PCM estéreo de 8 kHz", () => {
+    expect(ATTENDANT_MP3_BITRATE).toBe(32_000);
+    expect(attendantRecordingSeconds("x.attendant.mp3", MP3_20S)).toBe(20);
+    expect(attendantRecordingSeconds("x.attendant.wav", WAV_10S)).toBe(10);
+    expect(attendantRecordingSeconds("x.attendant.wav", 10)).toBe(0);
+    // A gravação da conversa com a IA e o .part não entram na conta.
+    expect(attendantRecordingSeconds("x.wav", WAV_10S)).toBe(0);
+    expect(attendantRecordingSeconds("x.attendant.wav.part", WAV_10S)).toBe(0);
+  });
+
+  it("o uso soma MP3 e WAV do atendente, e só eles", async () => {
+    await sized(attendantMp3Path(dir, ORG, id(1)), MP3_20S, day(1));
+    await sized(attendantRecordingPath(dir, ORG, id(2)), WAV_10S, day(2));
+    await sized(recordingPath(dir, ORG, id(3)), WAV_10S, day(3));
+    expect(await attendantRecordingUsage(dir, ORG)).toEqual({ seconds: 30, files: 2 });
+  });
+
+  it("sem pasta, o uso é zero", async () => {
+    expect(await attendantRecordingUsage(dir, "0a000000-0000-4000-8000-0000000000ff")).toEqual({ seconds: 0, files: 0 });
+  });
+
+  it("acima da cota, apaga as mais antigas até caber, e não toca na gravação da IA", async () => {
+    await sized(attendantMp3Path(dir, ORG, id(1)), MP3_20S, day(1));
+    await sized(attendantMp3Path(dir, ORG, id(2)), MP3_20S, day(2));
+    await sized(attendantMp3Path(dir, ORG, id(3)), MP3_20S, day(3));
+    await sized(recordingPath(dir, ORG, id(4)), WAV_10S, day(1));
+    // 0,01 h são 36 s: 60 s gravados, saem as duas mais antigas e ficam 20 s.
+    expect(await enforceAttendantQuota(dir, ORG, 0.01)).toEqual({ removed: 2, seconds: 20 });
+    expect((await readdir(path.join(dir, ORG))).sort()).toEqual([`${id(3)}.attendant.mp3`, `${id(4)}.wav`]);
+  });
+
+  it("dentro da cota, nada sai; cota que não é positiva é erro de quem chamou", async () => {
+    await sized(attendantMp3Path(dir, ORG, id(1)), MP3_20S, day(1));
+    expect(await enforceAttendantQuota(dir, ORG, 60)).toEqual({ removed: 0, seconds: 20 });
+    await expect(enforceAttendantQuota(dir, ORG, 0)).rejects.toThrow(/positive/);
+  });
+
+  it("a cota gravada só vale se for número positivo até o teto", () => {
+    expect(attendantQuotaOf(60)).toBe(60);
+    expect(attendantQuotaOf(0.5)).toBe(0.5);
+    for (const invalid of [0, -1, 10_001, "60", null, undefined, Number.NaN, true]) expect(attendantQuotaOf(invalid)).toBeNull();
+  });
+
+  it("lista as chamadas que ainda têm o WAV do atendente", async () => {
+    await sized(attendantRecordingPath(dir, ORG, id(1)), WAV_10S, day(1));
+    await sized(attendantMp3Path(dir, ORG, id(2)), MP3_20S, day(1));
+    await sized(recordingPath(dir, ORG, id(3)), WAV_10S, day(1));
+    await sized(path.join(dir, ORG, "nao-e-chamada.attendant.wav"), 10, day(1));
+    expect(await attendantWavCallIds(dir, ORG)).toEqual([id(1)]);
   });
 });

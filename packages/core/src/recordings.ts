@@ -25,6 +25,36 @@ const ATTENDANT_SUFFIX = ".attendant.wav";
 const ATTENDANT_MP3_SUFFIX = ".attendant.mp3";
 const isAttendantName = (name: string): boolean => name.endsWith(ATTENDANT_SUFFIX) || name.endsWith(ATTENDANT_MP3_SUFFIX);
 
+/**
+ * O MP3 da conversa com o atendente: taxa constante de 32 kbit/s, estéreo (quem ligou à esquerda, o
+ * atendente à direita), 16 kHz. Constante para a duração sair do tamanho do arquivo, sem abrir o áudio:
+ * 32 000 bits/s são 4 000 bytes/s, 14,4 MB por hora, contra 115,2 MB por hora do WAV.
+ */
+export const ATTENDANT_MP3_BITRATE = 32_000;
+export const ATTENDANT_MP3_SAMPLE_RATE = 16_000;
+/** O WAV do atendente é sempre PCM16 estéreo a 8 kHz (`openAttendantRecording` não passa outra taxa). */
+const ATTENDANT_WAV_BYTES_PER_SECOND = 8000 * 2 * 2;
+const ATTENDANT_WAV_HEADER_BYTES = 44;
+
+/**
+ * Limite de horas guardadas por organização (chave em `settings`), gravado pelo Atendimento Único pela
+ * rota de serviço. Ausente é sem limite: vale só o prazo em dias. Passou do limite, saem as mais antigas.
+ */
+export const ATTENDANT_RECORDING_QUOTA_SETTING = "calls.attendant_recording_quota_hours";
+export const MAX_ATTENDANT_QUOTA_HOURS = 10_000;
+export const attendantQuotaOf = (stored: unknown): number | null =>
+  typeof stored === "number" && Number.isFinite(stored) && stored > 0 && stored <= MAX_ATTENDANT_QUOTA_HOURS ? stored : null;
+
+/** A tarefa que troca o WAV do atendente pelo MP3, enfileirada quando o arquivo fecha. */
+export const CONVERT_ATTENDANT_RECORDING_TASK = "convert_attendant_recording";
+
+/** Segundos de conversa num arquivo do atendente, pelo nome e pelo tamanho. O que não é dele conta zero. */
+export function attendantRecordingSeconds(name: string, bytes: number): number {
+  if (name.endsWith(ATTENDANT_MP3_SUFFIX)) return (bytes * 8) / ATTENDANT_MP3_BITRATE;
+  if (name.endsWith(ATTENDANT_SUFFIX)) return Math.max(0, bytes - ATTENDANT_WAV_HEADER_BYTES) / ATTENDANT_WAV_BYTES_PER_SECOND;
+  return 0;
+}
+
 /** Onde fica a gravação de uma chamada: uma pasta por organização, um WAV por chamada. */
 export function recordingPath(dir: string, organizationId: string, callId: string): string {
   return path.join(dir, organizationId, `${callId}.wav`);
@@ -121,4 +151,55 @@ async function purgeFiles(dir: string, organizationId: string, before: Date, mat
     removed += 1;
   }
   return removed;
+}
+
+interface AttendantFile {
+  file: string;
+  seconds: number;
+  mtimeMs: number;
+}
+
+/** Os arquivos do atendente de UMA organização, com a duração de cada um. O que some no meio da leitura fica de fora. */
+async function attendantFiles(dir: string, organizationId: string): Promise<AttendantFile[]> {
+  const files: AttendantFile[] = [];
+  for (const name of await recordingNames(dir, organizationId)) {
+    if (!isAttendantName(name)) continue;
+    const file = path.join(dir, organizationId, name);
+    const info = await stat(file).catch(() => null);
+    if (info) files.push({ file, seconds: attendantRecordingSeconds(name, info.size), mtimeMs: info.mtimeMs });
+  }
+  return files;
+}
+
+/** Quanto a organização tem gravado de conversa com atendente, em segundos. Só lê: serve ao painel, de volume só leitura. */
+export async function attendantRecordingUsage(dir: string, organizationId: string): Promise<{ seconds: number; files: number }> {
+  const files = await attendantFiles(dir, organizationId);
+  return { seconds: Math.round(files.reduce((sum, file) => sum + file.seconds, 0)), files: files.length };
+}
+
+/**
+ * A cota de horas: enquanto o total passar de `quotaHours`, apaga a gravação mais antiga (pela data do
+ * arquivo, que é a do fim da ligação). Devolve quantas saíram e quantos segundos ficaram.
+ */
+export async function enforceAttendantQuota(dir: string, organizationId: string, quotaHours: number): Promise<{ removed: number; seconds: number }> {
+  if (!(quotaHours > 0)) throw new Error("enforceAttendantQuota needs a positive number of hours");
+  const files = (await attendantFiles(dir, organizationId)).sort((a, b) => a.mtimeMs - b.mtimeMs || a.file.localeCompare(b.file));
+  let seconds = files.reduce((sum, file) => sum + file.seconds, 0);
+  let removed = 0;
+  for (const file of files) {
+    if (seconds <= quotaHours * 3600) break;
+    await rm(file.file, { force: true });
+    seconds -= file.seconds;
+    removed += 1;
+  }
+  return { removed, seconds: Math.round(seconds) };
+}
+
+/** As chamadas que ainda têm o WAV do atendente no disco: gravação de antes da conversão, ou tarefa que se perdeu. */
+export async function attendantWavCallIds(dir: string, organizationId: string): Promise<string[]> {
+  return (await recordingNames(dir, organizationId))
+    .filter((name) => name.endsWith(ATTENDANT_SUFFIX))
+    .map((name) => name.slice(0, -ATTENDANT_SUFFIX.length))
+    .filter((callId) => UUID.test(callId))
+    .sort();
 }
