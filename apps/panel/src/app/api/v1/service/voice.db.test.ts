@@ -181,8 +181,8 @@ describe("rotas de voz do serviço integrado", () => {
     expect((await call(recording, { method: "GET", params: { id } })).status).toBe(401);
     expect((await call(setRecording, { method: "PUT", params: { id }, body: { enabled: true } })).status).toBe(401);
     expect(await send(recording, "GET", { id: UNKNOWN })).toMatchObject({ status: 404, code: "organization_not_found" });
-    expect(await send(recording, "GET", { id })).toMatchObject({ status: 200, data: { enabled: false, retentionDays: 90 } });
-    expect(await send(setRecording, "PUT", { id }, { enabled: true })).toMatchObject({ status: 200, data: { enabled: true, retentionDays: 90 } });
+    expect(await send(recording, "GET", { id })).toMatchObject({ status: 200, data: { enabled: false, retentionDays: 15 } });
+    expect(await send(setRecording, "PUT", { id }, { enabled: true })).toMatchObject({ status: 200, data: { enabled: true, retentionDays: 15 } });
     expect(await send(recording, "GET", { id })).toMatchObject({ data: { enabled: true } });
     // Não liga a gravação da IA nem a caixa postal: a chave é outra.
     expect(await withOrg(panel.app, id, (q) => q.many("select key from settings where key like 'calls.%'"))).toEqual([{ key: "calls.attendant_recording_enabled" }]);

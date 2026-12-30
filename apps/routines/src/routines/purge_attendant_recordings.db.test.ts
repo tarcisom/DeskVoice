@@ -30,15 +30,15 @@ async function put(file: string, days: number): Promise<void> {
 const run = (org: string, payload: Record<string, unknown> = {}): Promise<void> => purge.run({ ...task(org, KIND), payload }, { ...depsFor(app), recordingsDir: dir });
 
 describe("purge_attendant_recordings", () => {
-  it("apaga a de mais de 90 dias, deixa a recente e a da IA, registra e marca a de amanhã", async () => {
+  it("apaga a de mais de 15 dias, deixa a recente e a da IA, registra e marca a de amanhã", async () => {
     const org = await createOrganization(app, "atendente prazo");
     await putSetting(app, org, ATTENDANT_RECORDING_SETTING, true, false);
-    await put(attendantRecordingPath(dir, org, A), 91);
-    await put(attendantRecordingPath(dir, org, B), 89);
-    await put(recordingPath(dir, org, A), 91);
+    await put(attendantRecordingPath(dir, org, A), 16);
+    await put(attendantRecordingPath(dir, org, B), 14);
+    await put(recordingPath(dir, org, A), 16);
     await run(org);
     expect((await readdir(path.join(dir, org))).sort()).toEqual([`${A}.wav`, `${B}.attendant.wav`]);
-    expect(await orgEventsOf(org)).toEqual([{ kind: "attendant_recordings_purged", payload: { count: 1, retentionDays: 90 } }]);
+    expect(await orgEventsOf(org)).toEqual([{ kind: "attendant_recordings_purged", payload: { count: 1, retentionDays: 15 } }]);
     expect(await queuedOf(org)).toEqual([new Date(t0.getTime() + DAY_MS)]);
   });
 
