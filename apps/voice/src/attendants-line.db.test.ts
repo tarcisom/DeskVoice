@@ -285,6 +285,11 @@ describe("linha que toca direto para os atendentes", { timeout: 60_000 }, () => 
     const wav = await readFile(attendantRecordingPath(path.join(scratch, "recordings"), organizationId, callId));
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.length).toBeGreaterThan(44);
+    // O arquivo fechou: a conversão para MP3 entra na fila na mesma transação do `recording_saved`.
+    const queued = await withSystem(app, (q) =>
+      q.many<{ kind: string; call_id: string }>("select kind, call_id::text as call_id from tasks where organization_id = $1 and kind = 'convert_attendant_recording'", [organizationId]),
+    );
+    expect(queued).toEqual([{ kind: "convert_attendant_recording", call_id: callId }]);
     await waitFor(() => types(posted, callId).includes("ended"), "ended at the AU");
     expect(posted.filter((body) => body.callId === callId).map((body) => [body.type, body.recorded])).toEqual([["ringing", false], ["claimed", false], ["connected", false], ["ended", true]]);
   });
@@ -300,5 +305,7 @@ describe("linha que toca direto para os atendentes", { timeout: 60_000 }, () => 
     expect(posted.find((body) => body.callId === callId && body.type === "ended")).toMatchObject({ recorded: false });
     await expect(readFile(attendantRecordingPath(path.join(scratch, "recordings"), organizationId, callId))).rejects.toThrow();
     expect(await kindsOf(app, callId)).not.toContain("attendant_recording_started");
+    // Sem gravação, nada a converter.
+    expect(await withSystem(app, (q) => q.many("select 1 from tasks where organization_id = $1 and kind = 'convert_attendant_recording'", [organizationId]))).toEqual([]);
   });
 });

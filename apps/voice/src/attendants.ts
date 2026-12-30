@@ -1,5 +1,5 @@
 import { WebSocketServer } from "ws";
-import { ATTENDANT_RECORDING_SETTING, attendantRecordingOf, queueAttendantEvent, recordEvent, scheduleAttendantPurge, VOICEMAIL_LANGUAGE_SETTING, voicemailLanguageOf, withOrg, type AttendantEventType, type AttendantOrigin, type Clock, type Db, type OrgQuery } from "@deskvoice/core";
+import { ATTENDANT_RECORDING_SETTING, attendantRecordingOf, CONVERT_ATTENDANT_RECORDING_TASK, enqueueTask, queueAttendantEvent, recordEvent, scheduleAttendantPurge, VOICEMAIL_LANGUAGE_SETTING, voicemailLanguageOf, withOrg, type AttendantEventType, type AttendantOrigin, type Clock, type Db, type OrgQuery } from "@deskvoice/core";
 import { busyTone, createBacklogGuard, fromAttendant, RING_OFF_MS, RING_ON_MS, ringToneCycle, toAttendant } from "./attendant-audio";
 import { attendantRecordingNotice, openAttendantRecording, type AttendantRecording } from "./attendant-recording";
 import { CLOSE_ATTENDANT_UNAUTHORIZED, createAttendantSocket, type AttendantEndStatus, type AttendantSocket } from "./attendant-socket";
@@ -212,6 +212,8 @@ export function createAttendantRoom(deps: AttendantRoomDeps): AttendantRoom {
       saved
         ? write(call, "recording_saved", async (q) => {
             await recordEvent(q, call.callId, "recording_saved", { bytes: saved.bytes, sha256: saved.sha256, attendant: true }, clock.now());
+            // Nada lê este WAV depois daqui além de quem serve e de quem apaga: a conversão para MP3 pode entrar já.
+            await enqueueTask(q, { kind: CONVERT_ATTENDANT_RECORDING_TASK, payload: {}, callId: call.callId, runAt: clock.now() });
             // A gravação pode ter sido desligada durante a conversa e a rotina diária, sem achar arquivo, parado.
             await scheduleAttendantPurge(q, new Date(clock.now().getTime() + DAY_MS));
           })
