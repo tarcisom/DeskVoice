@@ -218,6 +218,12 @@ O nome na marca é composto em [Atkinson Hyperlegible](https://www.brailleinstit
 do Braille Institute, sob a SIL Open Font License 1.1, e está convertido em curvas nos arquivos de
 [`brand/`](brand/README.md). É a mesma fonte do painel.
 
+## Conversão da gravação para MP3
+
+A conversão da gravação da conversa com o atendente para MP3 usa o [LAME](https://lame.sourceforge.io/) (LGPL),
+instalado como programa na imagem das rotinas (`apk add lame`, no `Dockerfile`) e chamado como processo à parte
+(`apps/routines/src/mp3.ts`). Nenhum código do LAME foi copiado para este repositório.
+
 ## Pessoas
 
 Quem contribui com o DeskVoice mantém a autoria do que escreveu e é nomeado nas notas de cada
