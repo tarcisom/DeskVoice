@@ -4,7 +4,7 @@
 // `error.reason`.
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { attendantRecordingPath, FOUNDING_ORGANIZATION_KEY, withOrg, withSystem } from "@deskvoice/core";
+import { attendantMp3Path, attendantRecordingPath, FOUNDING_ORGANIZATION_KEY, withOrg, withSystem } from "@deskvoice/core";
 import { afterAll, describe, expect, it } from "vitest";
 import { clearInstallationState, openTestDbs } from "../../../../../../../packages/core/test/helpers";
 import { SERVICE_TOKEN, call, startPanel, type Result } from "../../../../../test/kit";
@@ -188,6 +188,52 @@ describe("rotas de voz do serviço integrado", () => {
     expect(await withOrg(panel.app, id, (q) => q.many("select key from settings where key like 'calls.%'"))).toEqual([{ key: "calls.attendant_recording_enabled" }]);
     expect(await send(setRecording, "PUT", { id }, { enabled: false })).toMatchObject({ data: { enabled: false } });
     expect((await send(setRecording, "PUT", { id }, { enabled: "sim" })).status).toBe(400);
+  });
+
+  it("cota e uso: vem sem limite e com zero; grava, lê e tira o limite; o uso soma MP3 e WAV da organização", async () => {
+    const id = await create();
+    const other = await create();
+    expect(await send(recording, "GET", { id })).toMatchObject({ status: 200, data: { enabled: false, retentionDays: 15, quotaHours: null, usedSeconds: 0 } });
+    expect(await send(setRecording, "PUT", { id }, { quotaHours: 60 })).toMatchObject({ status: 200, data: { enabled: false, quotaHours: 60 } });
+    // Só a cota mudou: a gravação continua desligada, e a outra organização continua sem limite.
+    expect(await send(recording, "GET", { id })).toMatchObject({ data: { enabled: false, quotaHours: 60 } });
+    expect(await send(recording, "GET", { id: other })).toMatchObject({ data: { quotaHours: null } });
+    // Os dois campos juntos, no mesmo pedido.
+    expect(await send(setRecording, "PUT", { id }, { enabled: true, quotaHours: 30 })).toMatchObject({ data: { enabled: true, quotaHours: 30 } });
+
+    // 2 s de MP3 (8 000 bytes) e 2 s de WAV (44 + 64 000 bytes); o arquivo da outra organização não conta.
+    const mp3 = attendantMp3Path(panel.deps.recordingsDir, id, CALL);
+    await mkdir(path.dirname(mp3), { recursive: true });
+    await writeFile(mp3, Buffer.alloc(8000));
+    await writeFile(attendantRecordingPath(panel.deps.recordingsDir, id, "0d000000-0000-4000-8000-000000000004"), Buffer.alloc(44 + 64_000));
+    const foreign = attendantMp3Path(panel.deps.recordingsDir, other, CALL);
+    await mkdir(path.dirname(foreign), { recursive: true });
+    await writeFile(foreign, Buffer.alloc(80_000));
+    expect(await send(recording, "GET", { id })).toMatchObject({ data: { usedSeconds: 4 } });
+
+    expect(await send(setRecording, "PUT", { id }, { quotaHours: null })).toMatchObject({ data: { enabled: true, quotaHours: null } });
+    for (const invalid of [{}, { quotaHours: 0 }, { quotaHours: -1 }, { quotaHours: 10_001 }, { quotaHours: "60" }, { quotaHours: 60, organizationId: other }]) {
+      expect((await send(setRecording, "PUT", { id }, invalid)).status).toBe(400);
+    }
+    expect((await call(setRecording, { method: "PUT", params: { id }, body: { quotaHours: 60 } })).status).toBe(401);
+    expect(await send(setRecording, "PUT", { id: UNKNOWN }, { quotaHours: 60 })).toMatchObject({ status: 404, code: "organization_not_found" });
+  });
+
+  it("o áudio em MP3: com os dois arquivos, serve o MP3; só com o WAV antigo, serve o WAV", async () => {
+    const id = await create();
+    const get = (callId: string, headers: Record<string, string> = {}): Promise<Response> =>
+      audio(new Request("http://painel/x", { headers: { ...AUTH, ...headers } }), { params: Promise.resolve({ id, callId }) });
+    const old = "0d000000-0000-4000-8000-000000000005";
+    await mkdir(path.dirname(attendantMp3Path(panel.deps.recordingsDir, id, CALL)), { recursive: true });
+    await writeFile(attendantMp3Path(panel.deps.recordingsDir, id, CALL), "mp3-012345");
+    await writeFile(attendantRecordingPath(panel.deps.recordingsDir, id, CALL), "wav-que-sobrou");
+    await writeFile(attendantRecordingPath(panel.deps.recordingsDir, id, old), "wav-antigo");
+    const converted = await get(CALL);
+    expect([converted.status, converted.headers.get("content-type"), converted.headers.get("accept-ranges"), await converted.text()]).toEqual([200, "audio/mpeg", "bytes", "mp3-012345"]);
+    const part = await get(CALL, { range: "bytes=4-6" });
+    expect([part.status, part.headers.get("content-type"), part.headers.get("content-range"), await part.text()]).toEqual([206, "audio/mpeg", "bytes 4-6/10", "012"]);
+    const legacy = await get(old);
+    expect([legacy.status, legacy.headers.get("content-type"), await legacy.text()]).toEqual([200, "audio/wav", "wav-antigo"]);
   });
 
   it("o áudio: inteiro, por trecho, e 404 sem arquivo, de outra organização ou sem o segredo", async () => {
