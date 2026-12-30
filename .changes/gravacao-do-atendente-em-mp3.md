@@ -8,4 +8,6 @@ A conversa gravada com o atendente passa a ser guardada em MP3, que ocupa cerca 
 
 ## Requer atenção
 
-Na primeira passagem diária depois da atualização, as gravações de conversa com atendente com mais de 15 dias são apagadas. Se alguma precisa ser guardada por mais tempo, copie o arquivo da pasta das gravações antes de atualizar.
+Na primeira passagem do expurgo depois da atualização, as gravações de conversa com atendente com mais de 15 dias são apagadas. Essa passagem é a diária ou a que entra na fila, para já, quando o Atendimento Único grava um limite de horas. Se alguma gravação precisa ser guardada por mais tempo, copie o arquivo da pasta das gravações antes de atualizar.
+
+Voltar para a versão anterior deixa sem uso os arquivos `.attendant.mp3` já convertidos: o código antigo não os conhece, então eles não tocam, não saem pelo prazo e não são apagados quando o titular pede. Se precisar voltar, cuide desses arquivos à mão na pasta das gravações.

@@ -145,4 +145,21 @@ describe("purge_attendant_recordings", () => {
     await run(org);
     expect(await convertsOf(org)).toEqual([left]);
   });
+
+  it("o estoque de WAV entra escalonado, um por minuto, e a passagem seguinte não repete o que ainda espera a hora", async () => {
+    const org = await createOrganization(app, "atendente estoque");
+    const calls = [await createCall(app, org, t0), await createCall(app, org, t0), await createCall(app, org, t0)];
+    for (const call of calls) await put(attendantRecordingPath(dir, org, call), 1);
+    const queued = async () =>
+      (await tasksOf(app, org))
+        .filter((row) => row.kind === "convert_attendant_recording")
+        .map((row) => ({ call: row.call_id, at: row.run_at }))
+        .sort((a, b) => a.at.getTime() - b.at.getTime());
+    await run(org);
+    const first = await queued();
+    expect(first.map((row) => row.at)).toEqual([0, 1, 2].map((minute) => new Date(t0.getTime() + minute * 60_000)));
+    expect(first.map((row) => row.call).sort()).toEqual([...calls].sort());
+    await run(org);
+    expect(await queued()).toEqual(first);
+  });
 });

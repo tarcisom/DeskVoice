@@ -19,6 +19,13 @@ import type { Routine } from "../types";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+const CONVERSION_STEP_MS = 60 * 1000;
+
+/**
+ * Quando roda a conversão de número `index` (a partir de zero) de uma passagem. A fila é por hora marcada e
+ * executa uma tarefa por vez: com todas para já, um estoque grande de WAV seguraria as outras rotinas.
+ */
+export const conversionRunAt = (now: Date, index: number): Date => new Date(now.getTime() + index * CONVERSION_STEP_MS);
 
 /**
  * Apaga as gravações da conversa com o atendente (Atendimento Único). Dois usos do mesmo tipo:
@@ -67,12 +74,12 @@ const routine: Routine = {
     if (count > 0) await withOrg(deps.db, organizationId, (q) => recordOrgEvent(q, "attendant_recordings_purged", { count, retentionDays: ATTENDANT_RECORDING_RETENTION_DAYS }, now));
 
     // O WAV que sobrou vai para a conversão. Quem decide quais é o banco: chamada desta organização, sem
-    // tarefa pendente e sem falha registrada.
+    // tarefa pendente (a que ainda espera a hora também conta) e sem falha registrada.
     const leftovers = await attendantWavCallIds(dir, organizationId);
     if (leftovers.length > 0) {
       await withOrg(deps.db, organizationId, async (q) => {
-        for (const callId of await attendantRecordingsToConvert(q, leftovers)) {
-          await enqueueTask(q, { kind: CONVERT_ATTENDANT_RECORDING_TASK, payload: {}, callId, runAt: now });
+        for (const [index, callId] of (await attendantRecordingsToConvert(q, leftovers)).entries()) {
+          await enqueueTask(q, { kind: CONVERT_ATTENDANT_RECORDING_TASK, payload: {}, callId, runAt: conversionRunAt(now, index) });
         }
       });
     }

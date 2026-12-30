@@ -113,6 +113,7 @@ const timeline: TimelineDictionary = {
     deliver_webhook: "Delivery to an external system",
     follow_up: "Follow-up task",
     expire_approval: "Expired request check",
+    convert_attendant_recording: "Recording conversion to MP3",
   },
   events: {
     call_started: "The call came in",

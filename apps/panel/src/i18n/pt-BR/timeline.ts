@@ -115,6 +115,7 @@ const timeline = {
     deliver_webhook: "Envio a um sistema externo",
     follow_up: "Tarefa de acompanhamento",
     expire_approval: "Conferência de pedidos vencidos",
+    convert_attendant_recording: "Conversão da gravação para MP3",
   } as Record<string, string>,
   events: {
     call_started: "A ligação chegou",

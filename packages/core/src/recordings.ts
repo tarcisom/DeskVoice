@@ -24,6 +24,11 @@ const ATTENDANT_SUFFIX = ".attendant.wav";
 /** A mesma conversa depois de convertida (`convert_attendant_recording`). */
 const ATTENDANT_MP3_SUFFIX = ".attendant.mp3";
 const isAttendantName = (name: string): boolean => name.endsWith(ATTENDANT_SUFFIX) || name.endsWith(ATTENDANT_MP3_SUFFIX);
+/**
+ * O que o prazo de guarda alcança: as gravações e o `.part` de uma conversão que morreu no meio, que também é
+ * áudio da conversa. O `.part` fica fora do uso e da cota. O `.wav.part` é do processo de voz, que o apaga ao subir.
+ */
+const expiresWithAttendant = (name: string): boolean => isAttendantName(name) || name.endsWith(`${ATTENDANT_MP3_SUFFIX}.part`);
 
 /**
  * O MP3 da conversa com o atendente: taxa constante de 32 kbit/s, estéreo (quem ligou à esquerda, o
@@ -89,13 +94,13 @@ export const recordingFiles = (dir: string, organizationId: string, callId: stri
   attendantMp3Path(dir, organizationId, callId),
 ];
 
-/** Há alguma gravação de atendente desta organização no disco? A corrente do expurgo segue enquanto houver. */
+/** Há alguma gravação de atendente desta organização no disco, ou pedaço de conversão? A corrente do expurgo segue enquanto houver. */
 export async function hasAttendantRecordings(dir: string, organizationId: string): Promise<boolean> {
-  return (await recordingNames(dir, organizationId)).some(isAttendantName);
+  return (await recordingNames(dir, organizationId)).some(expiresWithAttendant);
 }
 
-/** O prazo da gravação do atendente: apaga as desta organização gravadas antes de `before`, em WAV ou MP3. */
-export const purgeAttendantRecordings = (dir: string, organizationId: string, before: Date): Promise<number> => purgeFiles(dir, organizationId, before, isAttendantName);
+/** O prazo da gravação do atendente: apaga as desta organização gravadas antes de `before`, em WAV, MP3 ou `.part` de conversão. */
+export const purgeAttendantRecordings = (dir: string, organizationId: string, before: Date): Promise<number> => purgeFiles(dir, organizationId, before, expiresWithAttendant);
 
 /**
  * Apaga a gravação do atendente de cada chamada pedida. O `.part` sai antes do `.wav`, pelo mesmo motivo

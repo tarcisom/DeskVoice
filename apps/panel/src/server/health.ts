@@ -39,10 +39,12 @@ const warn = (reason: HealthReason, params: Params = {}): HealthCheck => ({ stat
 const fail = (reason: HealthReason & HealthAction, params: Params = {}): HealthCheck => ({ status: "fail", reason, params, action: reason });
 
 /**
- * Fila atrasada e fila parada. Cada rotina leva no máximo uns 10 s (o prazo das chamadas de rede
- * do WAHA e do webhook), e o processo pega uma tarefa vencida em instantes: esperar 2 minutos é
- * uma dúzia de tarefas na frente, o que só acontece num pico. Dez minutos é o mesmo prazo em que
- * o próprio processo de rotinas dá por abandonada uma tarefa em execução.
+ * Fila atrasada e fila parada. Quase toda rotina leva no máximo uns 10 s (o prazo das chamadas de
+ * rede do WAHA e do webhook), e o processo pega uma tarefa vencida em instantes: esperar 2 minutos é
+ * uma dúzia de tarefas na frente, o que só acontece num pico. A exceção é a conversão da gravação do
+ * atendente para MP3, que leva segundos por hora de conversa e tem prazo de 10 minutos; o estoque de
+ * WAV entra na fila uma por minuto, para as outras rotinas passarem no meio. Dez minutos é o mesmo
+ * prazo em que o próprio processo de rotinas dá por abandonada uma tarefa em execução.
  */
 export const ROUTINES_LATE_MINUTES = 2;
 export const ROUTINES_STUCK_MINUTES = 10;

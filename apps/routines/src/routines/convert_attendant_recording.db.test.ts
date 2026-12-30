@@ -119,6 +119,19 @@ describe("convert_attendant_recording", () => {
     expect(await orgEventsOf(other)).toEqual([]);
   });
 
+  it("a conversão falhou na 3ª tentativa e a cota mesmo assim é aplicada: o WAV que ficou conta", async () => {
+    const org = await organization("converte falha cota");
+    const [old, fresh] = [await createCall(app, org, t0), await createCall(app, org, t0)];
+    // 0,007 h são 25,2 s. 20 s de MP3 mais os 10 s do WAV que não converteu são 30 s: sai a mais antiga.
+    await putSetting(app, org, ATTENDANT_RECORDING_QUOTA_SETTING, 0.007, false);
+    await put(attendantMp3Path(dir, org, old), Buffer.alloc(MP3_20S), 3);
+    await put(attendantRecordingPath(dir, org, fresh), WAV_10S, 0);
+    await run(org, fresh, brokenEncoder, 3);
+    expect(await filesOf(org)).toEqual([`${fresh}.attendant.wav`]);
+    expect((await eventsOf(app, fresh)).map((event) => event.kind)).toEqual(["recording_conversion_failed"]);
+    expect(await orgEventsOf(org)).toEqual([{ kind: "attendant_recordings_purged", payload: { count: 1, quotaHours: 0.007, seconds: 10 } }]);
+  });
+
   it("sem cota gravada, nada sai além do WAV convertido", async () => {
     const org = await organization("converte sem cota");
     const [old, fresh] = [await createCall(app, org, t0), await createCall(app, org, t0)];

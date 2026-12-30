@@ -115,6 +115,18 @@ describe("a gravação do atendente em MP3", () => {
     expect(await removeAttendantRecordings(dir, ORG, [id(1)])).toEqual({ removed: 2, failed: [] });
     expect(await readdir(path.join(dir, ORG))).toEqual([]);
   });
+
+  // O processo das rotinas morreu no meio da conversão: o pedaço é áudio da conversa e segue o mesmo prazo.
+  it("o .part que sobrou de uma conversão sai pelo prazo, e só depois de vencido", async () => {
+    await put(`${attendantMp3Path(dir, ORG, id(1))}.part`, OLD);
+    await put(`${attendantMp3Path(dir, ORG, id(2))}.part`, NEW);
+    expect(await hasAttendantRecordings(dir, ORG)).toBe(true);
+    expect(await purgeRecordings(dir, ORG, CUT)).toBe(0);
+    expect(await purgeAttendantRecordings(dir, ORG, CUT)).toBe(1);
+    expect(await readdir(path.join(dir, ORG))).toEqual([`${id(2)}.attendant.mp3.part`]);
+    // Só o pedaço na pasta ainda segura a corrente do expurgo: sem ela, ninguém o apagaria.
+    expect(await hasAttendantRecordings(dir, ORG)).toBe(true);
+  });
 });
 
 describe("o uso e a cota de horas da gravação do atendente", () => {
@@ -142,6 +154,14 @@ describe("o uso e a cota de horas da gravação do atendente", () => {
     await sized(attendantRecordingPath(dir, ORG, id(2)), WAV_10S, day(2));
     await sized(recordingPath(dir, ORG, id(3)), WAV_10S, day(3));
     expect(await attendantRecordingUsage(dir, ORG)).toEqual({ seconds: 30, files: 2 });
+  });
+
+  it("o .part da conversão não entra no uso nem na cota", async () => {
+    await sized(`${attendantMp3Path(dir, ORG, id(1))}.part`, MP3_20S * 10, day(1));
+    await sized(attendantMp3Path(dir, ORG, id(2)), MP3_20S, day(2));
+    expect(await attendantRecordingUsage(dir, ORG)).toEqual({ seconds: 20, files: 1 });
+    expect(await enforceAttendantQuota(dir, ORG, 0.01)).toEqual({ removed: 0, seconds: 20 });
+    expect((await readdir(path.join(dir, ORG))).sort()).toEqual([`${id(1)}.attendant.mp3.part`, `${id(2)}.attendant.mp3`]);
   });
 
   it("sem pasta, o uso é zero", async () => {
