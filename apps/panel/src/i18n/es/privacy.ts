@@ -94,6 +94,9 @@ const privacy: PrivacyDictionary = {
   historyEmpty: "Nada registrado todavía.",
   attendantRecordingsRequested: "Grabaciones de conversaciones con agentes borradas a pedido de Atendimento Único: {count}.",
   integratedService: "Atendimento Único",
+  attendantRecordingsOverQuota: "Las grabaciones de conversaciones con agentes superaron el límite de {hours} horas, y las más antiguas fueron borradas. Grabaciones borradas: {count}.",
+  quotaHours: "{n} horas",
+  noQuota: "sin límite",
   history: {
     transcript_retention_changed: "{who} cambió el plazo de conservación de {from} a {to}.",
     transcripts_purged: "El texto de lo dicho y los resúmenes de las llamadas de hace más de {days} días fueron borrados por el plazo. Fragmentos y resúmenes borrados: {count}.",
@@ -101,6 +104,7 @@ const privacy: PrivacyDictionary = {
     call_recording_changed: "{who} dejó la grabación de las llamadas {state}.",
     attendant_recording_changed: "{who} dejó la grabación de las conversaciones con agentes {state}.",
     attendant_recordings_purged: "Las grabaciones de conversaciones con agentes de hace más de {days} días fueron borradas por el plazo. Grabaciones borradas: {count}.",
+    attendant_recording_quota_changed: "{who} cambió el límite de horas de las grabaciones de conversaciones con agentes de {from} a {to}.",
     caller_data_erased: "{who} borró, a pedido de quien llamó, los datos del teléfono terminado en {suffix}. Llamadas: {calls}. Grabaciones: {recordings}.",
     caller_recordings_erased: "Grabaciones de llamadas borradas a pedido de quien llamó: {removed}.",
     share_created: "{who} creó un enlace para que quien llamó descargue la grabación de una llamada. Vale hasta {until}, con {uses} descargas.",

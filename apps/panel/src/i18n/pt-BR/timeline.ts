@@ -501,6 +501,8 @@ const timeline = {
     attendants_unanswered: "Nenhum atendente pegou",
     attendant_ended: "Fim com atendente",
     attendant_recording_started: "Aviso tocado, gravação da conversa com o atendente começou",
+    recording_converted: "Gravação convertida para MP3",
+    recording_conversion_failed: "A gravação não pôde ser convertida para MP3 e continua em WAV",
     attendant_event_failed: "Aviso ao Atendimento Único não entregue",
     unknown: "Evento",
   },

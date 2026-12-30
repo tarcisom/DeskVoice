@@ -493,6 +493,8 @@ const timeline: TimelineDictionary = {
     attendants_unanswered: "No attendant picked up",
     attendant_ended: "Ended with attendant",
     attendant_recording_started: "Notice played, recording of the call with the attendant started",
+    recording_converted: "Recording converted to MP3",
+    recording_conversion_failed: "The recording could not be converted to MP3 and stays in WAV",
     attendant_event_failed: "Notice to Atendimento Único not delivered",
     unknown: "Event",
   },

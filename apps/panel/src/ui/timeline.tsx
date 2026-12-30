@@ -890,6 +890,8 @@ export function Timeline({
       case "attendant_ended":
       case "attendant_event_failed":
       case "attendant_recording_started":
+      case "recording_converted":
+      case "recording_conversion_failed":
         return { ...base, tone: "neutral", body: <Quiet>{e[event.kind]}</Quiet> };
       default:
         return { ...base, tone: "neutral", body: <Quiet>{e.unknown} <span className="data">{event.kind}</span></Quiet> };
