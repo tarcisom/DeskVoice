@@ -9,6 +9,8 @@ export interface RoutineDeps extends WhatsAppDeps {
   secretKey: Buffer;
   /** Pasta das gravações, para o prazo de guarda. Sem ela, as gravações não são apagadas por aqui. */
   recordingsDir?: string;
+  /** Converte o WAV da conversa com o atendente em MP3. Sem ele, vale o `lame` da imagem; o teste põe um falso. */
+  encodeMp3?: (wav: string, mp3: string) => Promise<void>;
 }
 
 export interface Routine {
