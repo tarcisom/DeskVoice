@@ -40,6 +40,24 @@ describe("linha do tempo", () => {
     expect(html).not.toContain("SHA-256");
     expect(html).not.toContain(ptBR.events.unknown);
   });
+  it("a conversão da gravação do atendente aparece pelo nome de gente, nos três idiomas", () => {
+    for (const [dictionary, phrase] of [
+      [ptBR, "Conversão da gravação para MP3"],
+      [enTimeline, "Recording conversion to MP3"],
+      [esTimeline, "Conversión de la grabación a MP3"],
+    ] as const) {
+      expect((dictionary.names as Record<string, string>).convert_attendant_recording).toBe(phrase);
+    }
+    const html = renderToStaticMarkup(
+      createElement(Timeline, {
+        events: [{ id: "1", kind: "task_finished", at: "2026-11-15T12:00:00.000Z", payload: { kind: "convert_attendant_recording", outcome: "done", attempt: 1 } }],
+        live: false,
+        agentName: "Ana",
+      }),
+    );
+    expect(html).toContain("Conversão da gravação para MP3");
+    expect(html).not.toContain("convert_attendant_recording");
+  });
   describe("a passagem entre agentes (fatia 4b)", () => {
     const from = { id: "a-1", name: "Recepção" };
     const to = { id: "a-2", name: "Vendas" };

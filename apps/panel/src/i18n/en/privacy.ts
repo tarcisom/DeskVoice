@@ -94,6 +94,9 @@ const privacy: PrivacyDictionary = {
   historyEmpty: "Nothing recorded yet.",
   attendantRecordingsRequested: "Recordings of calls with attendants deleted at the request of Atendimento Único: {count}.",
   integratedService: "Atendimento Único",
+  attendantRecordingsOverQuota: "Recordings of calls with attendants went over the limit of {hours} hours, and the oldest were deleted. Recordings deleted: {count}.",
+  quotaHours: "{n} hours",
+  noQuota: "no limit",
   history: {
     transcript_retention_changed: "{who} changed the retention period from {from} to {to}.",
     transcripts_purged: "The text of speech and the call summaries older than {days} days were deleted by the retention period. Speech and summaries deleted: {count}.",
@@ -101,6 +104,7 @@ const privacy: PrivacyDictionary = {
     call_recording_changed: "{who} turned call recording {state}.",
     attendant_recording_changed: "{who} turned recording of calls with attendants {state}.",
     attendant_recordings_purged: "Recordings of calls with attendants older than {days} days were deleted by the retention period. Recordings deleted: {count}.",
+    attendant_recording_quota_changed: "{who} changed the hour limit for recordings of calls with attendants from {from} to {to}.",
     caller_data_erased: "{who} erased, at the caller's request, the data of the phone ending in {suffix}. Calls: {calls}. Recordings: {recordings}.",
     caller_recordings_erased: "Call recordings erased at the caller's request: {removed}.",
     share_created: "{who} created a link for the caller to download the recording of a call. Valid until {until}, with {uses} downloads.",

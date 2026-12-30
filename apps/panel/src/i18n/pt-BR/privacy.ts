@@ -92,6 +92,9 @@ const privacy = {
   historyEmpty: "Nada registrado ainda.",
   attendantRecordingsRequested: "Gravações de conversa com atendentes apagadas a pedido do Atendimento Único: {count}.",
   integratedService: "Atendimento Único",
+  attendantRecordingsOverQuota: "As gravações de conversa com atendentes passaram do limite de {hours} horas, e as mais antigas foram apagadas. Gravações apagadas: {count}.",
+  quotaHours: "{n} horas",
+  noQuota: "sem limite",
   history: {
     transcript_retention_changed: "{who} mudou o prazo de guarda de {from} para {to}.",
     transcripts_purged: "O texto das falas e o resumo das chamadas com mais de {days} dias foram apagados pelo prazo. Falas e resumos apagados: {count}.",
@@ -99,6 +102,7 @@ const privacy = {
     call_recording_changed: "{who} deixou a gravação das chamadas {state}.",
     attendant_recording_changed: "{who} deixou a gravação da conversa com atendentes {state}.",
     attendant_recordings_purged: "As gravações de conversa com atendentes com mais de {days} dias foram apagadas pelo prazo. Gravações apagadas: {count}.",
+    attendant_recording_quota_changed: "{who} mudou o limite de horas das gravações de conversa com atendentes de {from} para {to}.",
     caller_data_erased: "{who} apagou, a pedido de quem ligou, os dados do telefone terminado em {suffix}. Chamadas: {calls}. Gravações: {recordings}.",
     caller_recordings_erased: "Gravações de chamadas apagadas a pedido de quem ligou: {removed}.",
     share_created: "{who} criou um link para quem ligou baixar a gravação de uma chamada. Vale até {until}, com {uses} downloads.",

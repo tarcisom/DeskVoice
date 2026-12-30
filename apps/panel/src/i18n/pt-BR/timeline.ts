@@ -115,6 +115,7 @@ const timeline = {
     deliver_webhook: "Envio a um sistema externo",
     follow_up: "Tarefa de acompanhamento",
     expire_approval: "Conferência de pedidos vencidos",
+    convert_attendant_recording: "Conversão da gravação para MP3",
   } as Record<string, string>,
   events: {
     call_started: "A ligação chegou",
@@ -501,6 +502,8 @@ const timeline = {
     attendants_unanswered: "Nenhum atendente pegou",
     attendant_ended: "Fim com atendente",
     attendant_recording_started: "Aviso tocado, gravação da conversa com o atendente começou",
+    recording_converted: "Gravação convertida para MP3",
+    recording_conversion_failed: "A gravação não pôde ser convertida para MP3 e continua em WAV",
     attendant_event_failed: "Aviso ao Atendimento Único não entregue",
     unknown: "Evento",
   },

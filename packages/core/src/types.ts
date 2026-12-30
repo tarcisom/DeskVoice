@@ -63,6 +63,9 @@ export const CALL_EVENT_KINDS = [
   "recording_skipped",
   "recording_failed",
   "recording_saved",
+  // A gravação da conversa com o atendente virou MP3 (`convert_attendant_recording`), ou a conversão falhou e o WAV ficou.
+  "recording_converted",
+  "recording_conversion_failed",
   "recording_paused",
   "call_ended",
   "task_queued",
@@ -139,7 +142,7 @@ export type NotificationAudience = "team" | "caller";
  * O que acontece na organização fora de uma chamada e precisa ficar registrado
  * (`organization_events`). Fechado como o da chamada: acontecimento novo entra aqui.
  */
-export const ORG_EVENT_KINDS = ["transcript_retention_changed", "transcripts_purged", "caller_data_exported", "call_recording_changed", "caller_data_erased", "caller_recordings_erased", "share_created", "share_downloaded", "share_revoked", "caller_notes_purged", "caller_notes_retention_changed", "caller_notes_deleted", "caller_memory_changed", "analyst_provider_confirmed", "organization_created", "organization_renamed", "decision_model_provider_confirmed", "synthesizer_provider_confirmed", "transcriber_provider_confirmed", "organization_suspended", "organization_reactivated", "support_access_started", "support_access_ended", "mcp_tool_called", "attendant_recording_changed", "attendant_recordings_purged"] as const;
+export const ORG_EVENT_KINDS = ["transcript_retention_changed", "transcripts_purged", "caller_data_exported", "call_recording_changed", "caller_data_erased", "caller_recordings_erased", "share_created", "share_downloaded", "share_revoked", "caller_notes_purged", "caller_notes_retention_changed", "caller_notes_deleted", "caller_memory_changed", "analyst_provider_confirmed", "organization_created", "organization_renamed", "decision_model_provider_confirmed", "synthesizer_provider_confirmed", "transcriber_provider_confirmed", "organization_suspended", "organization_reactivated", "support_access_started", "support_access_ended", "mcp_tool_called", "attendant_recording_changed", "attendant_recordings_purged", "attendant_recording_quota_changed"] as const;
 
 export type OrgEventKind = (typeof ORG_EVENT_KINDS)[number];
 

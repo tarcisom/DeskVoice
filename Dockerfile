@@ -17,6 +17,9 @@ COPY packages ./packages
 COPY db ./db
 
 FROM base AS routines
+# O `lame` converte a gravação da conversa com o atendente para MP3 (`convert_attendant_recording`).
+# Só esta imagem precisa dele: o painel só lê o áudio e a voz só grava o WAV.
+RUN apk add --no-cache lame
 COPY apps/routines ./apps/routines
 # A versão por último: declarada antes, invalidaria o cache da instalação a cada release.
 ARG APP_VERSION=dev

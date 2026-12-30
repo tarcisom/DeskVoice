@@ -32,4 +32,18 @@ group("o Registro da privacidade", () => {
       expect(line).toContain("MCP");
     }
   });
+
+  it("a cota de horas da gravação do atendente: a mudança e o que saiu por ela, nos três idiomas", () => {
+    const changed: Entry = { id: "3", at: "2026-12-29T11:00:00.000Z", kind: "attendant_recording_quota_changed", actorName: null, payload: { from: null, to: 60 } };
+    const trimmed: Entry = { id: "4", at: "2026-12-29T12:00:00.000Z", kind: "attendant_recordings_purged", actorName: null, payload: { count: 3, quotaHours: 60, seconds: 215_000 } };
+    for (const [t, locale] of [[ptBR, "pt-BR"], [en, "en"], [es, "es"]] as const) {
+      const line = describe(changed, t, locale);
+      expect(line).toContain("60");
+      expect(line).toContain(t.noQuota);
+      expect(line).toContain(t.integratedService);
+      const over = describe(trimmed, t, locale);
+      expect(over).toBe(t.attendantRecordingsOverQuota.replace("{hours}", "60").replace("{count}", "3"));
+    }
+    expect(describe(trimmed, ptBR, "pt-BR")).toContain("limite de 60 horas");
+  });
 });

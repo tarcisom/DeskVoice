@@ -113,6 +113,7 @@ const timeline: TimelineDictionary = {
     deliver_webhook: "Envío a un sistema externo",
     follow_up: "Tarea de seguimiento",
     expire_approval: "Revisión de pedidos vencidos",
+    convert_attendant_recording: "Conversión de la grabación a MP3",
   },
   events: {
     call_started: "Entró la llamada",
@@ -493,6 +494,8 @@ const timeline: TimelineDictionary = {
     attendants_unanswered: "Ningún agente atendió",
     attendant_ended: "Fin con agente",
     attendant_recording_started: "Aviso reproducido, empezó la grabación de la conversación con el agente",
+    recording_converted: "Grabación convertida a MP3",
+    recording_conversion_failed: "La grabación no pudo convertirse a MP3 y sigue en WAV",
     attendant_event_failed: "Aviso al Atendimento Único no entregado",
     unknown: "Evento",
   },

@@ -112,9 +112,16 @@ export function describe(entry: Entry, t: PrivacyDictionary, locale: Locale): st
       // Quem muda é o Atendimento Único, pela rota de serviço: não há pessoa daqui por trás.
       return fill(t.history.attendant_recording_changed, { who: t.integratedService, state: p.to === true ? t.recordingStates.on : t.recordingStates.off });
     case "attendant_recordings_purged":
+      // Três motivos, três frases: passou do limite de horas, venceu o prazo, ou o Atendimento Único pediu.
+      if (typeof p.quotaHours === "number") return fill(t.attendantRecordingsOverQuota, { hours: p.quotaHours, count: numberOf(p.count) });
       return typeof p.retentionDays === "number"
         ? fill(t.history.attendant_recordings_purged, { days: p.retentionDays, count: numberOf(p.count) })
         : fill(t.attendantRecordingsRequested, { count: numberOf(p.count) });
+    case "attendant_recording_quota_changed": {
+      const hours = (value: unknown): string => (typeof value === "number" ? fill(t.quotaHours, { n: value }) : t.noQuota);
+      // Quem muda é o Atendimento Único, pela rota de serviço: não há pessoa daqui por trás.
+      return fill(t.history.attendant_recording_quota_changed, { who: t.integratedService, from: hours(p.from), to: hours(p.to) });
+    }
     case "caller_data_erased":
       return fill(t.history.caller_data_erased, { who, suffix: typeof p.phoneSuffix === "string" ? p.phoneSuffix : "", calls: numberOf(p.calls), recordings: numberOf(p.recordings) });
     case "caller_recordings_erased": {
